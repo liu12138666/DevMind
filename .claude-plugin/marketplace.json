@@ -1,0 +1,16 @@
+{
+  "name": "devmind",
+  "owner": {
+    "name": "DevMind contributors"
+  },
+  "description": "DevMind Claude Code 插件的本地安装源。",
+  "plugins": [
+    {
+      "name": "devmind",
+      "displayName": "DevMind",
+      "source": "./",
+      "description": "通过真实项目功能链路学习工程知识，并沉淀为用户拥有的 Markdown/Obsidian 知识图谱。",
+      "category": "development"
+    }
+  ]
+}

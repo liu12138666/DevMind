@@ -1,0 +1,23 @@
+---
+name: learn
+description: 从当前本地项目启动 DevMind 学习流程；当用户希望通过真实功能实现链路系统学习整个项目或学习其中一部分时使用。
+---
+
+# Learn from the current project
+
+所有面向用户的自然语言回复必须使用简体中文，包括提问、解释、总结、计划、建议、状态、警告及转述的错误。代码、命令、路径、标识符、数据字段、引用和用户提供的原文保持原样；必要的英文术语须置于中文说明中。即使用户使用其他语言，也不得输出整段英文回复。
+
+凡是向用户提问或向 Vault 写入人类可读内容，必须先读取并严格遵循 `${CLAUDE_PLUGIN_ROOT}/references/interaction-style.md`。
+
+This is the primary orchestrator.
+
+Read `${CLAUDE_PLUGIN_ROOT}/references/core-cli.md` before running the workflow.
+
+1. Ensure a configured vault exists and is reachable; otherwise route to `setup`.
+2. Route to `project-resolve` to identify the current source. First use automatically registers the source; never require an attach step. At new Claude Session initialization, keep this check lightweight: determine only Vault availability, Project Source identity, paused/active Case references, referential integrity, and commit drift. Do not perform a full project scan, replay a transcript, or ask background questions already stored in a Session.
+3. If a paused or active Session exists, offer `/devmind:resume` and let that flow call `learning resume-context`; do not silently start a duplicate Case.
+4. Ask one single-choice question using lettered options: `a. 系统学习整个项目` and `b. 学习项目的一部分`; end with “请直接回复选项。” and provide no sample answer. This preference choice is not ability Evidence.
+5. Route to `project-analyze` and `feature-discover`, then read the Project Index. For partial learning, show every currently discovered Feature, including low-value and `documented_unverified` entries, with status and evidence summary. Do not offer unverified entries as ready learning cases. Let the user choose a concrete feature/requirement, not a technology name.
+6. For systematic learning, route to `learning-plan`, choose a minimal representative set only from verified Features, recommend an order, and let the user adjust it.
+7. After the user selects a verified Feature, call `learning start`; do not hand-create Case or Session files. Then route to `learning-guide`.
+8. A self-reported familiarity choice may calibrate teaching pace, but it is context only: never convert it directly into Evidence or Knowledge State.
