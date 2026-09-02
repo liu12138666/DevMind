@@ -28,6 +28,10 @@ Schema：
 - 每个节点解释实现逻辑，但代码按需展示；单个学习代码块 <= 100 行，长实现使用映射到真实符号的伪代码；
 - 理解验证干扰项可信且同层级，不包含荒谬或自我否定选项；
 - 理解验证不提供答案示例或答案模式；只回复选项时保持弱信号，需要正向 Evidence 时明确要求理由、定位、影响或迁移说明；
+- 正式问题使用非复述变换并默认自包含；依赖代码时已有会话内 excerpt/pseudocode，未获用户同意不得要求导航文件；
+- checkpoint 的完整 teaching block、代码、示例和边界写入 Markdown；快速预览只包含知识结论；
+- stale revision、block hash 冲突和用户手工编辑不会被静默覆盖；同一标题下新增 block 不丢失旧内容；
+- 项目主题笔记进入 `knowledge/engineering/<项目主体>/`，不生成 `project-learning`；
 - silence 不写 ability evidence；
 - AI-authored practice 不产生 applying evidence；
 - out-of-baseline question asks scope expansion after answering；

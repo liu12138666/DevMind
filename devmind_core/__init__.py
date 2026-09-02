@@ -4,4 +4,4 @@ from .ids import new_id
 
 __all__ = ["new_id"]
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"

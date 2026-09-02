@@ -44,6 +44,10 @@ Skill 以 namespace 暴露，例如 `/devmind:learn`。
 ## 4. Hook 边界
 
 `SessionStart` 只加载轻量状态；`SessionEnd` 只做 side effect。不要在 SessionEnd 依赖模型做 Knowledge Consolidation。
+当前版本也不使用异步 Hook 直接写 Knowledge；普通教学通过不向用户播报的同步
+`learning checkpoint` 完成。Checkpoint 将完整用户可见教学内容写入稳定 block，使用
+revision/hash 保护冲突，并同步重建快速预览。未来后台化时，Hook 最多负责可靠入队，
+不能成为并发文件写入器。
 
 ## 5. Progressive Disclosure
 

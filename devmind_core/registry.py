@@ -145,6 +145,7 @@ def _registry_entry(asset_type: str, relative: str, metadata: dict[str, Any]) ->
         entry["category"] = metadata.get("category")
         entry["state"] = metadata.get("state")
         entry["confidence"] = metadata.get("confidence")
+        entry["document_kind"] = metadata.get("document_kind", "concept")
     elif asset_type == "case":
         entry["project_source_id"] = metadata.get("project_source_id")
         entry["status"] = metadata.get("status")

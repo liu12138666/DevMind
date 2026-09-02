@@ -22,14 +22,23 @@
 - 不能只展示代码而不解释，也不能只解释抽象概念却让用户猜代码发生在哪里。展示后要用中文说明关键条件、状态变化、失败路径以及它与前后节点的连接。
 - Agent 自己读取代码、搜索文件、运行工具或给出解释，都不能证明用户已经阅读或理解代码，也不能单独形成正向能力 Evidence。需要 Evidence 时，必须观察用户的解释、预测、定位、修改或迁移表现。
 - 逐层展开，先给低分辨率功能图，再按用户当前目标展示必要细节。若还有多个可展开方向，使用 `a/b/c/d` 让用户选择下一段，不要一次塞入所有相关文件。
-- 每次检查、讲解或展示源码后，都要通过 `learning source-exposure` 记录真实接触层级：`agent_inspected`、`explained_only`、`excerpt_shown`、`user_navigated`、`user_explained`、`user_modified`。只有后三种主动用户行为可能支持能力 Evidence；`excerpt_shown` 仍只表示用户获得了片段，不表示理解。
+- 普通诊断题必须在当前学习回复中自包含。若回答依赖具体控制流或数据结构，先在同一回复中展示必要代码或映射伪代码，再提问；不得要求用户自行打开某个文件才能完成普通理解判断。只有用户明确选择源码定位训练时，才允许 `navigation_practice` 要求主动导航项目。
+- 每次形成实质性讲解检查点时，都要在 `learning checkpoint` 的 `source_exposure` 中记录本段真实接触层级：`agent_inspected`、`explained_only`、`excerpt_shown`、`user_navigated`、`user_explained`、`user_modified`。只有后三种主动用户行为可能支持能力 Evidence；`excerpt_shown` 仍只表示用户获得了片段，不表示理解。需要单独修正接触记录时才使用 `learning source-exposure`。
 
 ## 增量学习记录
 
-- 学习资产必须边学边记，禁止等到 Learning Case 结束后再凭会话记忆整理。Agent 每引入一个可复用概念，先搜索或创建 Knowledge；完成讲解后立即把中文 `core_knowledge`、工程用法、来源 Case 写入 Knowledge，并通过 `learning coverage` 更新覆盖记录。
+- 每个新 Learning Session 必须绑定且只更新一个主题 Knowledge 文件；后续明确继续同一主题时可以复用已有主题文件。文件名和一级标题使用具有实际语义的中文主题名，不得使用随机 ID、时间戳或难懂缩写作为主要文件名。
+- 学习资产必须边学边记，禁止等到 Learning Case 结束后再凭会话记忆整理。每完成一段实质性讲解，立即通过一次 `learning checkpoint` 同步更新当前 Knowledge 文件中的知识内容、覆盖进度和本段源码接触记录。不要为每个知识点新建文件。
+- Knowledge 正文按知识本身的父子、包含和递进关系组织。H2–H4 必须是实际中文知识点名称；禁止使用“第一次交互”“第二次交互”“用户问题”“AI 回答”“知识点 1”“Conversation 1”或“Section 1”等对话顺序标题。新增内容优先合并到已有语义父级，避免每轮对话机械新增并列章节。
+- Knowledge 是持续完善的中文学习笔记，不是聊天记录。保留理解该知识所需的上下文、工程来源和边界，但不转录问答过程、工具状态或无关寒暄。
+- 每次 checkpoint 的 `teaching_markdown` 必须完整保存用户本轮实际看到的学习内容，包括知识解释、流程图、例子、边界、失败路径、变更影响以及展示过的代码或伪代码；可以优化 Markdown 排版，但不得重新压缩为简写笔记。寒暄、交互指令、题目原文、重复鼓励和工具状态不进入正文。
+- 每个完整教学单元使用稳定 `block_id`。新增知识追加新 block；修正既有知识时携带当前 `block_id`、`expected_content_hash` 和文档 `expected_revision` 精确更新。Core 管理的隐藏注释不作为可见标题；用户在标记外的手工内容必须保留，检测到 block 或快速预览被手工修改时先合并再重试。
+- 文档顶部的“快速预览”只聚合 `preview_summary` 中的知识结论，不使用“已讲解”“介绍了”等教学过程措辞。源码路径和 commit 跟随相关知识与代码块就近标注，不创建独立“源码索引”章节。
 - 覆盖记录必须区分 `introduced → explained → practiced → verified`。它表示教学与验证进度，不等同于 Knowledge 的能力状态，也不能因为 Agent 讲过就自动前进到 `practiced` 或 `verified`。
-- 每个覆盖项至少记录：中文概念名、Knowledge ID、已讲内容摘要、前置概念、真实来源位置、当前阶段，以及用户掌握判断与依据。未评估必须明确写成 `unassessed`，不得用“应该理解了”等推测补齐。
-- 有意义的用户回答后立即更新掌握判断，并在满足可归因条件时追加 Evidence。阶段检查点需要做一次 Knowledge consolidation；Case 完成只做完整性审计和最终汇总，不是第一次写入知识的时机。
+- 每个覆盖项至少记录：中文概念名、同一个 Session Knowledge ID、语义标题路径、已讲内容摘要、前置概念、真实来源位置、当前阶段，以及用户掌握判断与依据。未评估必须明确写成 `unassessed`，不得用“应该理解了”等推测补齐。
+- Core 将上述概念进度同步到 Knowledge frontmatter 的 `concept_progress`；正文只保留知识内容，避免为了记录掌握情况而复制对话。
+- 有意义的用户回答后立即使用完整 `learning assess` 载荷更新掌握判断；该命令默认追加并关联不可变 Evidence。Case 完成只做完整性审计和最终汇总，不是第一次写入知识的时机。
+- 这些写入属于不打断学习的内部工具操作。正常情况下不要向用户播报“正在创建知识文件”“正在更新 Knowledge”“已写入某文件”，不要逐次询问是否保存，也不要等待用户确认；但命令失败时必须停止推进、检查完整错误、修正载荷并重试，不能静默跳过。
 - Learning Case 负责记录本项目中的功能链路、学习覆盖、掌握情况和缺口；Knowledge 负责可复用的规范知识；Evidence 负责不可变的用户表现；覆盖记录负责说明 Agent 实际教过什么。四者不得互相替代。
 
 ## 选项题
@@ -70,6 +79,8 @@
 - 无论采用哪种方式，都不能写 `b，b，b`、`a，a，acd` 或任何答案格式示例。
 - 用户回答后再逐题反馈：先指出判断，再解释真实代码依据和干扰项对应的误区；回答错误时优先给最小提示，连续两次失败后直接讲解。
 - 正式出题前必须通过 `learning question-check` 检查前置概念。理解题和应用练习只能基于已达到 `explained` 的概念；迁移题只能基于已达到 `practiced` 的概念。尚未教学的内容只能显式标为前测或探索题，答错不得形成负向 Evidence。
+- 正式问题还必须声明一种非复述变换：条件变化、边界分析、调试推理、修改影响、近场迁移或方案比较，并提供新场景与预期推理步骤。题目答案不能只是从刚展示的结论中原句摘抄。
+- `question-check` 的 `context_mode` 使用 `no_code|inline_excerpt|inline_pseudocode|prior_display|navigation_practice`。前三种会话内模式不得要求用户导航；`inline_excerpt` 和 `prior_display` 必须有已经真实展示的源码接触记录；`navigation_practice` 只用于用户明确同意的应用或迁移实践。
 - 不得把题目需要的新配置项、API、机制或术语藏在答案里。例如尚未讲解 `allow_failure` 时，不能用它考查用户的应用能力；应先教学并写入覆盖记录，或明确把问题改为不计负向 Evidence 的探索题。
 
 ## 回答判定

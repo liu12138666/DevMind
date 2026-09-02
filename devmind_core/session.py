@@ -25,6 +25,7 @@ SESSION_TRANSITIONS = {
 }
 
 SESSION_RUNTIME_DEFAULTS = {
+    "knowledge_document_id": None,
     "coverage_ledger": [],
     "source_exposure": [],
     "misconceptions": [],
@@ -50,6 +51,7 @@ def create_session(vault: str | Path, data: dict[str, Any]) -> dict[str, Any]:
         "current_stage": data.get("current_stage", "low_resolution_map"),
         "current_step": data.get("current_step"),
         "claude_sessions": data.get("claude_sessions", []),
+        "knowledge_document_id": data.get("knowledge_document_id"),
         "coverage_ledger": data.get("coverage_ledger", []),
         "source_exposure": data.get("source_exposure", []),
         "misconceptions": data.get("misconceptions", []),
@@ -94,6 +96,12 @@ def update_session(vault: str | Path, session_id: str, updates: dict[str, Any]) 
     forbidden = immutable.intersection(updates)
     if forbidden:
         raise DevMindError(f"cannot update immutable session fields: {', '.join(sorted(forbidden))}")
+    if (
+        session.get("knowledge_document_id") is not None
+        and "knowledge_document_id" in updates
+        and updates["knowledge_document_id"] != session["knowledge_document_id"]
+    ):
+        raise DevMindError("a Learning Session cannot be relinked to another Knowledge document")
     session.update(updates)
     session["last_activity"] = updates.get("last_activity", utc_now())
     _validate_session(session)
@@ -285,6 +293,11 @@ def _validate_session(data: dict[str, Any]) -> None:
         raise DevMindError(f"invalid Learning Session status: {data.get('status')!r}")
     if not isinstance(data.get("claude_sessions"), list):
         raise DevMindError("claude_sessions must be a list")
+    knowledge_document_id = data.get("knowledge_document_id")
+    if knowledge_document_id is not None and (
+        not isinstance(knowledge_document_id, str) or not knowledge_document_id.startswith("kn_")
+    ):
+        raise DevMindError("knowledge_document_id must start with 'kn_'")
     for field in ("coverage_ledger", "source_exposure", "misconceptions", "pending_items"):
         if not isinstance(data.get(field), list):
             raise DevMindError(f"{field} must be a list")

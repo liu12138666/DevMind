@@ -64,13 +64,13 @@
 
 ## Milestone 7 — Consolidation / Knowledge Query
 
-- Knowledge Node create/reuse
+- 主题 Knowledge 文档 create/reuse（早期“一概念一文件”设计已由 v1.4.0 替代）
 - duplicate search before create
 - state/confidence transition
-- My Mental Model vs Core Knowledge
+- 中文语义标题层级与会话内增量合并
 - knowledge query
 
-验收：第二个项目能复用第一个项目已有 Knowledge Node 和状态。
+验收：每个 Session 只有一个 Knowledge 写入目标；第二个项目能复用已有主题文档和状态。
 
 ## Milestone 8 — Hardening
 

@@ -19,6 +19,7 @@ INCLUDE_DIRECTORIES = (
     "devmind_core",
     "references",
     "schemas",
+    "docs",
 )
 EXCLUDED_NAMES = {".DS_Store", "__pycache__"}
 EXCLUDED_SUFFIXES = {".pyc", ".pyo"}

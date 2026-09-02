@@ -276,18 +276,24 @@ State 是估计，不是事实：
 
 ## 13. Knowledge Asset
 
-Knowledge Node 采用“一知识一文件”。只要一个概念可以拥有独立 Evidence / State，就应拆成独立 Node。
+新 Learning Session 采用“一次会话一个主题 Knowledge 写入目标”。一次完整学习中的
+概念持续合并到同一个 `learning_topic` Markdown，并按实际中文知识模块、知识点和
+子知识点使用 H2–H4 组织。后续 Session 明确继续同一主题时可以复用该文档。
 
-文件路径是人类导航，不是 ID。每个 Knowledge Node 有稳定 `kn_*` ID。
+文件路径是人类导航，不是 ID。每个 Knowledge 文档有稳定 `kn_*` ID；文件名使用
+实际中文主题，不以 ID 或时间戳命名。
 
-Knowledge Note：
-- `My Mental Model`：用户派生，不能由 Agent 凭空重写。
-- `Core Knowledge`：Agent 可在 Consolidation 时维护。
-- `Engineering Usage`。
-- Connections / Prerequisites。
-- Learned From Cases。
-- Learning State。
-- Open Gaps。
+Knowledge 正文是整理后的学习笔记，不是聊天记录。标题不能使用交互轮次、用户问题、
+AI 回答或知识点编号。用户派生且经过验证的心智模型、工程应用、来源、状态和缺口仍
+通过 metadata、Evidence、coverage 或对应语义章节表达。
+
+项目学习文档默认位于 `knowledge/engineering/<项目主体>/`。正文采用稳定 teaching
+block：保存用户实际看到的完整知识解释、代码、示例和边界；文档顶部“快速预览”仅由
+各 block 的知识结论生成。Block ID、正文 hash 与文档 revision 用于精确更新和冲突保护，
+用户手工修改不得被陈旧 Agent 写入覆盖。源码位置和 commit 跟随对应知识就近标注，不
+建立独立源码索引。
+
+旧版“一概念一文件”的 `concept` Node 保持兼容；仅在用户明确迁移时合并，并保留原文件。
 
 用户错误理解只进入 Evidence；纠正并验证后才进入 canonical `My Mental Model`。
 

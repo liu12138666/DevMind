@@ -9,11 +9,13 @@ description: 在学习里程碑或 Learning Case 完成时，将累积证据整�
 
 凡是向用户提问或向 Vault 写入人类可读内容，必须先读取并严格遵循 `${CLAUDE_PLUGIN_ROOT}/references/interaction-style.md`。
 
-Read `${CLAUDE_PLUGIN_ROOT}/references/core-cli.md`. Gather immutable Evidence IDs and submit the estimate through `knowledge consolidate`; never directly write a Knowledge file or registry.
+Read `${CLAUDE_PLUGIN_ROOT}/references/core-cli.md`. During an active Learning Session, write teaching content only through `learning checkpoint`; never directly write a Knowledge file or registry. `knowledge consolidate` remains the compatibility path for legacy standalone concept nodes and for changing evidence-based state estimates.
 
-Create or update a Knowledge Node as soon as a reusable concept has been substantively explained, so the Agent-authored Core Knowledge is not lost. Re-estimate user state at meaningful Evidence milestones and case completion, not on every sentence and not at Claude SessionEnd. Pair the Knowledge update with `learning coverage`; the coverage ledger records what was taught while Evidence records what the user demonstrated.
+Each new Learning Session has exactly one assigned `learning_topic` Knowledge document. As soon as a reusable concept has been substantively explained, upsert it into the appropriate semantic Chinese heading path in that document with `learning checkpoint`, so the Agent-authored knowledge is not lost. Re-estimate user state at meaningful Evidence milestones and case completion, not on every sentence and not at Claude SessionEnd. Coverage records what was taught while Evidence records what the user demonstrated.
 
-For each concept: search/reuse existing Knowledge Node before creating a new one. Use a Chinese canonical name and keep common English professional names in `aliases`; write every human-readable section in Chinese. Re-estimate `unknown → exposed → understanding → applying → mastered` with `low|medium|high` confidence from supporting and contradictory Evidence. Weak contradiction lowers confidence first; verified/repeated contradiction may lower state.
+The canonical body uses stable teaching blocks. `teaching_markdown` preserves the complete learning content shown to the user, while `preview_summary` contributes one concise conclusion to the managed `快速预览` section. Never replace a whole semantic section with a short recap. Append a new block for a new teaching unit; update an existing block only with its current `block_id`, `expected_content_hash`, and document `expected_revision`.
+
+Use a Chinese canonical topic filename and title, keep common English professional names in `aliases`, and write every human-readable heading and explanation in Chinese. Do not create one file per concept. Re-estimate `unknown → exposed → understanding → applying → mastered` with `low|medium|high` confidence only from supporting and contradictory Evidence. Teaching alone leaves the ability estimate at `unknown`; it does not require fabricated Evidence. Weak contradiction lowers confidence first; verified/repeated contradiction may lower state.
 
 Never grant mastered from one project. Require cross-context transfer and high confidence.
 

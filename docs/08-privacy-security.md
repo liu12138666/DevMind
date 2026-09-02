@@ -21,4 +21,4 @@
 
 ## 4. 证据隐私
 
-Evidence 默认保存最小必要代码定位：project source、relative path、symbol/line range、用户回答摘要。除非确有学习必要，不复制大段私有源代码到 Vault。
+Evidence 默认保存最小必要代码定位：project source、relative path、symbol/line range、用户回答摘要。Knowledge 只复制用户在学习会话中实际看到且确有教学必要的有界代码片段，并就近记录路径与 source commit；不额外复制未展示的大段私有源码。

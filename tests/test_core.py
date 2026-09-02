@@ -12,6 +12,7 @@ from devmind_core.config import CONFIG_DIR_ENV, get_config, set_vault
 from devmind_core.errors import RegistryError, VaultError
 from devmind_core.frontmatter import parse_frontmatter
 from devmind_core.ids import PREFIXES, new_id
+from devmind_core.markdown import render_markdown
 from devmind_core.registry import rebuild_registry
 from devmind_core.structure import sync_structure
 from devmind_core.vault import initialize_vault
@@ -89,6 +90,30 @@ feature_evidence:
         )
         self.assertEqual("lc_demo", value["id"])
         self.assertEqual({"original": ["create-order-flow"], "expanded": []}, value["scope"])
+
+    def test_nested_mapping_lists_roundtrip_for_concept_progress(self) -> None:
+        metadata = {
+            "schema": "devmind.knowledge.v1",
+            "concept_progress": [
+                {
+                    "learning_session_id": "ls_demo",
+                    "heading_path": ["流水线创建", "配置解析"],
+                    "assessment": {
+                        "result": "correct",
+                        "claim_checks": [
+                            {
+                                "claim": "配置先解析",
+                                "source_refs": [
+                                    {"relative_path": "lib/parser.rb", "symbol": "Parser"}
+                                ],
+                            }
+                        ],
+                    },
+                }
+            ],
+        }
+        parsed = parse_frontmatter(render_markdown(metadata, "# 测试\n"))
+        self.assertEqual(metadata, parsed)
 
 
 class VaultTests(TemporaryWorkspace):

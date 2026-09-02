@@ -8,6 +8,7 @@
 - `lc_` Learning Case
 - `ls_` Learning Session runtime
 - `ps_` Project Source
+- `tb_` Knowledge teaching block
 
 推荐 UUIDv7 或 ULID。文件移动不得改变 ID。
 
@@ -70,6 +71,18 @@ strong_negative
 
 ## 4. Canonical 与 Runtime
 
-Canonical user assets：Knowledge / Evidence / Cases（Markdown）。
+Canonical user assets：Knowledge / Evidence / Cases（Markdown）。新 Session 将所有已学
+概念写入一个 `learning_topic` Knowledge 文档；`knowledge_document_id` 是唯一写入目标，
+覆盖项使用 `heading_path` 指向文档中的 H2–H4 语义位置。Knowledge frontmatter 的
+`concept_progress` 同步保存每个概念的教学阶段、摘要与评估结果，使单个文件同时具备
+完整知识结构和可审计掌握信息，而正文不需要退化为聊天记录。
+
+`learning_blocks` 为每个完整教学单元保存稳定 `tb_*` ID、标题路径、快速预览摘要、
+正文 hash、来源 commit 和 block revision。正文使用不可见 HTML 注释标记 block 边界；
+`content_revision` 防止陈旧 Agent 写入，正文 hash 防止用户手工修改被静默覆盖。
 
 Runtime/index：Sessions / Project Index / Registries（JSON/Markdown，可重建或恢复）。
+
+同一主题的后续 Session 可以显式复用既有 `learning_topic` 文档，因此约束是“每个
+Session 只有一个 Knowledge 写入目标”，而不是“每个 Knowledge 只能属于一个 Session”。
+旧版多节点 Session 仅通过显式迁移转换，原文件必须保留。

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import hashlib
 import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +21,7 @@ from .util import absolute_path, utc_now
 CASE_SCHEMA = "devmind.learning-case.v1"
 EVIDENCE_SCHEMA = "devmind.evidence.v1"
 KNOWLEDGE_SCHEMA = "devmind.knowledge.v1"
+KNOWLEDGE_DOCUMENT_KINDS = {"concept", "learning_topic"}
 
 CASE_STATUSES = {"planned", "active", "paused", "completed", "abandoned"}
 CASE_MODES = {"learning", "assist"}
@@ -80,6 +83,13 @@ STATE_LABELS = {
     "mastered": "已掌握",
 }
 CONFIDENCE_LABELS = {"low": "低", "medium": "中等", "high": "高"}
+
+PREVIEW_HEADING = "快速预览"
+PREVIEW_START = "<!-- devmind:preview:start -->"
+PREVIEW_END = "<!-- devmind:preview:end -->"
+BLOCK_START_TEMPLATE = '<!-- devmind:block:start id="{block_id}" -->'
+BLOCK_END = "<!-- devmind:block:end -->"
+BLOCK_ID_PATTERN = re.compile(r"^tb_[A-Za-z0-9]+$")
 
 
 def create_case(vault: str | Path, data: dict[str, Any]) -> dict[str, Any]:
@@ -290,7 +300,7 @@ def consolidate_knowledge(vault: str | Path, data: dict[str, Any]) -> dict[str, 
         if item_knowledge is None and candidate not in candidate_names:
             raise DevMindError(f"Evidence {item['id']} candidate concept does not match {name!r}")
 
-    state = data.get("state", (previous or {}).get("state", "exposed"))
+    state = data.get("state", (previous or {}).get("state", "unknown"))
     confidence = data.get("confidence", (previous or {}).get("confidence", "low"))
     _validate_knowledge_estimate(state, confidence, evidence)
     category = data.get("category", (previous or {}).get("category"))
@@ -309,8 +319,9 @@ def consolidate_knowledge(vault: str | Path, data: dict[str, Any]) -> dict[str, 
         "aliases",
     )
     aliases = [alias for alias in aliases if alias.casefold() != name.casefold()]
+    input_cases = _knowledge_case_ids(data)
     learned_from = _unique_strings(
-        list((previous or {}).get("learned_from") or []) + list(data.get("learning_case_ids") or []),
+        list((previous or {}).get("learned_from") or []) + input_cases,
         "learning_case_ids",
     )
     for case_id in learned_from:
@@ -333,7 +344,14 @@ def consolidate_knowledge(vault: str | Path, data: dict[str, Any]) -> dict[str, 
         "relations": relations,
         "learned_from": learned_from,
         "evidence_ids": evidence_ids,
+        "document_kind": (previous or {}).get("document_kind", "concept"),
+        "learning_session_ids": (previous or {}).get("learning_session_ids", []),
+        "concept_progress": (previous or {}).get("concept_progress", []),
     }
+    if previous and previous.get("created_at"):
+        metadata["created_at"] = previous["created_at"]
+    if metadata["document_kind"] == "learning_topic":
+        metadata["updated_at"] = now
     mental_model = data.get("mental_model")
     if mental_model is not None and data.get("mental_model_verified") is not True:
         raise DevMindError("My Mental Model can only be updated from verified user-derived text")
@@ -346,33 +364,31 @@ def consolidate_knowledge(vault: str | Path, data: dict[str, Any]) -> dict[str, 
         "Learning State": f"{STATE_LABELS[state]} · {CONFIDENCE_LABELS[confidence]}置信度",
         "Open Gaps": data.get("open_gaps"),
     }
-    body = (
-        _knowledge_body(name, sections)
-        if previous is None
-        else _replace_sections(previous_body, {key: value for key, value in sections.items() if value is not None})
-    )
+    if metadata["document_kind"] == "learning_topic":
+        if any(
+            data.get(field) is not None
+            for field in ("mental_model", "core_knowledge", "engineering_usage", "connections", "open_gaps")
+        ):
+            raise DevMindError(
+                "learning-topic Knowledge content must be updated with knowledge section-upsert"
+            )
+        body = previous_body
+    else:
+        body = (
+            _knowledge_body(name, sections)
+            if previous is None
+            else _replace_sections(
+                previous_body,
+                {key: value for key, value in sections.items() if value is not None},
+            )
+        )
     if previous is None:
-        path = category_path / f"{_slug(name)}-{knowledge_id}.md"
+        path = category_path / _knowledge_filename(name)
         _require_new_canonical_path(path)
     write_markdown(path, metadata, body)
     upsert_registry(root, "knowledge", path)
     for case_id in learned_from:
-        case = get_case(root, case_id)
-        knowledge_ids = list(case["metadata"].get("knowledge_ids") or [])
-        if knowledge_id not in knowledge_ids:
-            learned = _section_content(case["body"], "Knowledge Learned")
-            knowledge_link = f"- [[{path.stem}|{name}]]"
-            updated_learned = "\n".join(
-                part for part in (learned.rstrip(), knowledge_link) if part
-            )
-            update_case(
-                root,
-                case_id,
-                {
-                    "knowledge_ids": [*knowledge_ids, knowledge_id],
-                    "sections": {"Knowledge Learned": updated_learned},
-                },
-            )
+        _link_knowledge_to_case(root, case_id, knowledge_id, path, name)
     sync_structure(root)
     return {
         "id": knowledge_id,
@@ -380,6 +396,319 @@ def consolidate_knowledge(vault: str | Path, data: dict[str, Any]) -> dict[str, 
         "reused": previous is not None,
         "metadata": metadata,
     }
+
+
+def create_or_attach_session_knowledge(
+    vault: str | Path,
+    *,
+    learning_session_id: str,
+    learning_case_id: str,
+    name: str,
+    category: str = "engineering",
+    aliases: list[str] | None = None,
+    knowledge_id: str | None = None,
+) -> dict[str, Any]:
+    """Create or reuse the single topic document assigned to a Learning Session."""
+
+    root = absolute_path(vault)
+    _validate_prefixed_id(learning_session_id, "ls_", "learning_session_id")
+    _validate_prefixed_id(learning_case_id, "lc_", "learning_case_id")
+    title = _required_chinese_title(name)
+    case = get_case(root, learning_case_id)
+    category_path = _validate_category(root, category, allow_new_top_level=False)
+
+    existing = get_knowledge(root, knowledge_id) if knowledge_id else find_knowledge(
+        root, title, aliases=aliases or []
+    )
+    now = utc_now()
+    if existing:
+        metadata = dict(existing["metadata"])
+        if metadata.get("document_kind", "concept") != "learning_topic":
+            raise DevMindError(
+                f"Knowledge {metadata['id']} is a legacy concept node; choose a distinct topic title "
+                "or migrate it explicitly"
+            )
+        path = root / existing["path"]
+        body = _ensure_preview_region(existing["body"])
+        session_ids = _unique_strings(
+            list(metadata.get("learning_session_ids") or []) + [learning_session_id],
+            "learning_session_ids",
+        )
+        learned_from = _unique_strings(
+            list(metadata.get("learned_from") or []) + [learning_case_id],
+            "learning_case_ids",
+        )
+        metadata.update(
+            {
+                "learning_session_ids": session_ids,
+                "learned_from": learned_from,
+                "updated_at": now,
+            }
+        )
+        metadata.setdefault("content_revision", 0)
+        metadata.setdefault("learning_blocks", [])
+        metadata["managed_preview_hash"] = _content_hash(_preview_content(body))
+        write_markdown(path, metadata, body)
+        upsert_registry(root, "knowledge", path)
+        reused = True
+    else:
+        identifier = knowledge_id or new_id("kn")
+        _validate_prefixed_id(identifier, "kn_", "Knowledge id")
+        if _find_registry_item(root, "knowledge", identifier):
+            raise DevMindError(f"Knowledge id already exists: {identifier}")
+        metadata = {
+            "schema": KNOWLEDGE_SCHEMA,
+            "id": identifier,
+            "name": title,
+            "aliases": _unique_strings(aliases or [], "aliases"),
+            "category": category,
+            "state": "unknown",
+            "confidence": "low",
+            "last_verified": now,
+            "relations": {"prerequisites": [], "related": []},
+            "learned_from": [learning_case_id],
+            "evidence_ids": [],
+            "document_kind": "learning_topic",
+            "learning_session_ids": [learning_session_id],
+            "concept_progress": [],
+            "content_revision": 0,
+            "learning_blocks": [],
+            "managed_preview_hash": _content_hash(""),
+            "created_at": now,
+            "updated_at": now,
+        }
+        path = category_path / _knowledge_filename(title)
+        _require_new_canonical_path(path)
+        scope = str(case["metadata"].get("name") or title)
+        source_commit = str(case["metadata"].get("source_commit") or "未记录")
+        body = (
+            f"# {title}\n\n"
+            f"> 学习范围：{scope}  \n"
+            f"> 项目版本：`{source_commit}`\n\n"
+            f"## {PREVIEW_HEADING}\n\n"
+            f"{PREVIEW_START}\n"
+            f"{PREVIEW_END}\n"
+        )
+        write_markdown(path, metadata, body)
+        upsert_registry(root, "knowledge", path)
+        reused = False
+    _link_knowledge_to_case(root, case["metadata"]["id"], metadata["id"], path, title)
+    sync_structure(root)
+    return {
+        "id": metadata["id"],
+        "path": path.relative_to(root).as_posix(),
+        "reused": reused,
+        "metadata": metadata,
+    }
+
+
+def upsert_knowledge_section(
+    vault: str | Path,
+    knowledge_id: str,
+    *,
+    learning_session_id: str,
+    heading_path: list[str],
+    content: str | None = None,
+    teaching_markdown: str | None = None,
+    preview_summary: str | None = None,
+    block_id: str | None = None,
+    concept: str | None = None,
+    expected_revision: int | None = None,
+    expected_content_hash: str | None = None,
+    source_refs: list[dict[str, str]] | None = None,
+    source_commit: str | None = None,
+) -> dict[str, Any]:
+    root = absolute_path(vault)
+    knowledge = get_knowledge(root, knowledge_id)
+    metadata = dict(knowledge["metadata"])
+    if metadata.get("document_kind") != "learning_topic":
+        raise DevMindError("knowledge section-upsert requires a learning-topic Knowledge document")
+    if learning_session_id not in (metadata.get("learning_session_ids") or []):
+        raise DevMindError(
+            f"Learning Session {learning_session_id} is not attached to Knowledge {knowledge_id}"
+        )
+    normalized_path = _validate_heading_path(heading_path)
+    raw_content = teaching_markdown if teaching_markdown is not None else content
+    normalized_content = _required_chinese_text(raw_content, "teaching_markdown")
+    explicit_preview = preview_summary is not None
+    normalized_preview = _preview_summary(preview_summary, normalized_content)
+    if explicit_preview and normalized_content == normalized_preview:
+        raise DevMindError("teaching_markdown must contain more detail than preview_summary")
+    revision = metadata.get("content_revision", 0)
+    if not isinstance(revision, int) or revision < 0:
+        raise DevMindError("Knowledge content_revision must be a non-negative integer")
+    if expected_revision is not None:
+        if not isinstance(expected_revision, int) or expected_revision < 0:
+            raise DevMindError("expected_revision must be a non-negative integer")
+        if expected_revision != revision:
+            raise DevMindError(
+                f"stale Knowledge revision: expected {expected_revision}, current {revision}"
+            )
+    body = _ensure_preview_region(knowledge["body"])
+    blocks = list(metadata.get("learning_blocks") or [])
+    _validate_managed_regions(body, metadata, blocks)
+    identifier = block_id or new_id("tb")
+    if not isinstance(identifier, str) or not BLOCK_ID_PATTERN.fullmatch(identifier):
+        raise DevMindError("block_id must start with 'tb_' and contain only letters or digits")
+    block_index = next(
+        (index for index, item in enumerate(blocks) if item.get("id") == identifier),
+        None,
+    )
+    now = utc_now()
+    if block_index is None:
+        if _find_block(body, identifier) is not None:
+            raise DevMindError(f"Knowledge body contains unregistered block {identifier}")
+        rendered = _render_learning_block(identifier, normalized_content)
+        body = _insert_block_under_heading(body, normalized_path, rendered)
+        block = {
+            "id": identifier,
+            "created_by_session_id": learning_session_id,
+            "last_updated_by_session_id": learning_session_id,
+            "concept": concept or normalized_path[-1],
+            "heading_path": normalized_path,
+            "preview_summary": normalized_preview,
+            "content_hash": _content_hash(normalized_content),
+            "revision": 1,
+            "source_refs": list(source_refs or []),
+            "source_commit": source_commit,
+            "created_at": now,
+            "updated_at": now,
+        }
+        blocks.append(block)
+        operation = "created"
+    else:
+        previous = dict(blocks[block_index])
+        if list(previous.get("heading_path") or []) != normalized_path:
+            raise DevMindError("an existing teaching block cannot change heading_path implicitly")
+        if not isinstance(expected_content_hash, str) or not expected_content_hash:
+            raise DevMindError("updating an existing teaching block requires expected_content_hash")
+        if expected_content_hash != previous.get("content_hash"):
+            raise DevMindError("stale teaching block content hash")
+        located = _find_block(body, identifier)
+        if located is None:
+            raise DevMindError(f"tracked teaching block marker is missing: {identifier}")
+        start, end, current_content = located
+        if _content_hash(current_content) != previous.get("content_hash"):
+            raise DevMindError(
+                f"teaching block {identifier} was edited outside DevMind; merge it before updating"
+            )
+        rendered = _render_learning_block(identifier, normalized_content)
+        body = body[:start] + rendered + body[end:]
+        block = {
+            **previous,
+            "last_updated_by_session_id": learning_session_id,
+            "concept": concept or previous.get("concept") or normalized_path[-1],
+            "preview_summary": normalized_preview,
+            "content_hash": _content_hash(normalized_content),
+            "revision": int(previous.get("revision") or 0) + 1,
+            "source_refs": list(source_refs or previous.get("source_refs") or []),
+            "source_commit": source_commit or previous.get("source_commit"),
+            "updated_at": now,
+        }
+        blocks[block_index] = block
+        operation = "updated"
+    body, preview_hash = _replace_managed_preview(body, blocks)
+    metadata["learning_blocks"] = blocks
+    metadata["content_revision"] = revision + 1
+    metadata["managed_preview_hash"] = preview_hash
+    metadata["updated_at"] = utc_now()
+    path = root / knowledge["path"]
+    write_markdown(path, metadata, body)
+    upsert_registry(root, "knowledge", path)
+    return {
+        "id": knowledge_id,
+        "path": knowledge["path"],
+        "heading_path": normalized_path,
+        "block": block,
+        "operation": operation,
+        "content_revision": metadata["content_revision"],
+        "outline": _knowledge_outline(body),
+        "metadata": metadata,
+    }
+
+
+def get_knowledge_outline(vault: str | Path, knowledge_id: str) -> dict[str, Any]:
+    knowledge = get_knowledge(vault, knowledge_id)
+    return {
+        "id": knowledge_id,
+        "name": knowledge["metadata"].get("name"),
+        "path": knowledge["path"],
+        "outline": _knowledge_outline(knowledge["body"]),
+        "concept_progress": knowledge["metadata"].get("concept_progress") or [],
+        "content_revision": knowledge["metadata"].get("content_revision", 0),
+        "learning_blocks": knowledge["metadata"].get("learning_blocks") or [],
+    }
+
+
+def update_knowledge_concept_progress(
+    vault: str | Path,
+    knowledge_id: str,
+    *,
+    learning_session_id: str,
+    coverage: dict[str, Any],
+) -> dict[str, Any]:
+    """Mirror auditable per-concept learning progress into the topic Knowledge file."""
+
+    root = absolute_path(vault)
+    knowledge = get_knowledge(root, knowledge_id)
+    metadata = dict(knowledge["metadata"])
+    if metadata.get("document_kind") != "learning_topic":
+        return {"id": knowledge_id, "path": knowledge["path"], "metadata": metadata}
+    if learning_session_id not in (metadata.get("learning_session_ids") or []):
+        raise DevMindError(
+            f"Learning Session {learning_session_id} is not attached to Knowledge {knowledge_id}"
+        )
+    concept = _required_string(coverage, "concept")
+    progress = list(metadata.get("concept_progress") or [])
+    index = next(
+        (
+            index
+            for index, item in enumerate(progress)
+            if item.get("learning_session_id") == learning_session_id
+            and str(item.get("concept") or "").casefold() == concept.casefold()
+        ),
+        None,
+    )
+    entry = {
+        "learning_session_id": learning_session_id,
+        "concept": concept,
+        "heading_path": list(coverage.get("heading_path") or []),
+        "stage": coverage.get("stage"),
+        "taught_summary": coverage.get("taught_summary"),
+        "preview_summary": coverage.get("preview_summary"),
+        "source_refs": list(coverage.get("source_refs") or []),
+        "assessment": coverage.get("assessment"),
+        "updated_at": coverage.get("updated_at") or utc_now(),
+    }
+    if index is None:
+        progress.append(entry)
+    else:
+        progress[index] = entry
+    metadata["concept_progress"] = progress
+    metadata["updated_at"] = utc_now()
+    path = root / knowledge["path"]
+    write_markdown(path, metadata, knowledge["body"])
+    upsert_registry(root, "knowledge", path)
+    return {"id": knowledge_id, "path": knowledge["path"], "metadata": metadata}
+
+
+def attach_evidence_to_knowledge(
+    vault: str | Path, knowledge_id: str, evidence_id: str
+) -> dict[str, Any]:
+    root = absolute_path(vault)
+    knowledge = get_knowledge(root, knowledge_id)
+    evidence = get_evidence(root, evidence_id)["metadata"]
+    if evidence.get("knowledge_id") != knowledge_id:
+        raise DevMindError(f"Evidence {evidence_id} does not belong to Knowledge {knowledge_id}")
+    metadata = dict(knowledge["metadata"])
+    metadata["evidence_ids"] = _unique_strings(
+        list(metadata.get("evidence_ids") or []) + [evidence_id], "evidence_ids"
+    )
+    metadata["updated_at"] = utc_now()
+    path = root / knowledge["path"]
+    write_markdown(path, metadata, knowledge["body"])
+    upsert_registry(root, "knowledge", path)
+    return {"id": knowledge_id, "path": knowledge["path"], "metadata": metadata}
 
 
 def get_knowledge(vault: str | Path, knowledge_id: str) -> dict[str, Any]:
@@ -618,6 +947,371 @@ def _unique_strings(values: list[Any], field: str) -> list[str]:
 def _slug(value: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", value.casefold()).strip("-")
     return slug[:60] or "asset"
+
+
+def _knowledge_filename(value: str) -> str:
+    """Produce a readable semantic filename; stable identity remains in frontmatter."""
+
+    normalized = unicodedata.normalize("NFKC", value).strip()
+    normalized = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "-", normalized)
+    normalized = re.sub(r"\s+", "", normalized)
+    normalized = re.sub(r"-+", "-", normalized).strip("-. ")
+    if not normalized:
+        raise DevMindError("Knowledge name does not produce a usable filename")
+    return f"{normalized[:96]}.md"
+
+
+def _knowledge_case_ids(data: dict[str, Any]) -> list[str]:
+    """Accept documented input aliases while storing the canonical learned_from field."""
+
+    provided: list[tuple[str, list[Any]]] = []
+    for field in ("learning_case_ids", "source_cases", "learned_from"):
+        value = data.get(field)
+        if value is not None:
+            if not isinstance(value, list):
+                raise DevMindError(
+                    f"{field} must be a list; input learning_case_ids/source_cases/learned_from "
+                    "all map to stored learned_from"
+                )
+            provided.append((field, value))
+    if not provided:
+        return []
+    normalized = _unique_strings(provided[0][1], provided[0][0])
+    for field, value in provided[1:]:
+        candidate = _unique_strings(value, field)
+        if candidate != normalized:
+            raise DevMindError(
+                "learning_case_ids, source_cases, and learned_from were all supplied but disagree"
+            )
+    return normalized
+
+
+def _required_chinese_title(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise DevMindError("Knowledge topic name must be a non-empty string")
+    title = value.strip()
+    if not re.search(r"[\u3400-\u9fff]", title):
+        raise DevMindError("Knowledge topic name must contain a meaningful Chinese title")
+    generic_titles = (
+        r"第(?:[一二三四五六七八九十百]+|\d+)次(?:交互|对话)",
+        r"用户(?:问题|提问|回答)",
+        r"(?:AI|助手)\s*(?:回答|回复)",
+        r"(?:知识点|章节)\s*(?:[一二三四五六七八九十百]+|\d+)?",
+        r"(?i)(?:conversation|section|knowledge|topic)\s*\d*(?:学习|记录)?",
+    )
+    if any(re.fullmatch(pattern, title) for pattern in generic_titles):
+        raise DevMindError("Knowledge topic name must describe the actual learning subject")
+    return title
+
+
+def _required_chinese_text(value: Any, field: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise DevMindError(f"{field} must be a non-empty string")
+    text = value.strip()
+    if not re.search(r"[\u3400-\u9fff]", text):
+        raise DevMindError(f"{field} must contain a Chinese knowledge explanation")
+    return text
+
+
+def _validate_heading_path(value: Any) -> list[str]:
+    if not isinstance(value, list) or not 1 <= len(value) <= 3:
+        raise DevMindError("heading_path must contain 1-3 headings for Markdown levels 2-4")
+    headings = [_required_chinese_title(item) for item in value]
+    if PREVIEW_HEADING in headings:
+        raise DevMindError("快速预览 is a managed section and cannot be used in heading_path")
+    if len({item.casefold() for item in headings}) != len(headings):
+        raise DevMindError("heading_path cannot repeat the same heading")
+    return headings
+
+
+def _preview_summary(value: Any, teaching_markdown: str) -> str:
+    if value is None:
+        candidates = []
+        in_fence = False
+        for line in teaching_markdown.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("```"):
+                in_fence = not in_fence
+                continue
+            if in_fence or not stripped or stripped.startswith(("#", "<!--", "> 对应实现")):
+                continue
+            candidates.append(re.sub(r"^[-*]\s+", "", stripped))
+            if candidates:
+                break
+        value = candidates[0] if candidates else teaching_markdown.strip()
+    summary = _required_chinese_text(value, "preview_summary")
+    summary = re.sub(r"\s+", " ", summary).strip()
+    if len(summary) > 240:
+        raise DevMindError("preview_summary cannot exceed 240 characters")
+    if "```" in summary or summary.startswith("#"):
+        raise DevMindError("preview_summary must be one concise knowledge conclusion")
+    if re.match(r"^(?:已讲解|讲解了|已介绍|介绍了|说明了|本段)", summary):
+        raise DevMindError("preview_summary must summarize knowledge, not the teaching process")
+    return summary
+
+
+def _content_hash(value: str) -> str:
+    normalized = value.replace("\r\n", "\n").strip()
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _ensure_preview_region(body: str) -> str:
+    start_count = body.count(PREVIEW_START)
+    end_count = body.count(PREVIEW_END)
+    if start_count or end_count:
+        if start_count != 1 or end_count != 1 or body.index(PREVIEW_START) > body.index(PREVIEW_END):
+            raise DevMindError("Knowledge document has invalid managed preview markers")
+        return body.rstrip() + "\n"
+
+    lines = body.rstrip().splitlines()
+    if not lines or not re.fullmatch(r"#\s+.+", lines[0]):
+        raise DevMindError("learning-topic Knowledge body must start with one level-1 title")
+    preview_heading = next(
+        (index for index, line in enumerate(lines) if line.strip() == f"## {PREVIEW_HEADING}"),
+        None,
+    )
+    marker_lines = ["", PREVIEW_START, PREVIEW_END, ""]
+    if preview_heading is not None:
+        lines[preview_heading + 1 : preview_heading + 1] = marker_lines
+    else:
+        insertion = next(
+            (index for index, line in enumerate(lines[1:], start=1) if line.startswith("## ")),
+            len(lines),
+        )
+        preview_lines = [f"## {PREVIEW_HEADING}", "", PREVIEW_START, PREVIEW_END, ""]
+        if insertion and lines[insertion - 1].strip():
+            preview_lines.insert(0, "")
+        lines[insertion:insertion] = preview_lines
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _preview_content(body: str) -> str:
+    pattern = re.compile(
+        rf"(?ms)^{re.escape(PREVIEW_START)}[ \t]*\n(.*?)(?=^{re.escape(PREVIEW_END)}[ \t]*$)"
+    )
+    match = pattern.search(body)
+    if not match:
+        raise DevMindError("Knowledge document is missing the managed preview region")
+    return match.group(1).strip()
+
+
+def _replace_managed_preview(
+    body: str, blocks: list[dict[str, Any]]
+) -> tuple[str, str]:
+    summaries: list[str] = []
+    for block in blocks:
+        summary = str(block.get("preview_summary") or "").strip()
+        if summary and summary not in summaries:
+            summaries.append(summary)
+    content = "\n".join(f"- {summary}" for summary in summaries)
+    pattern = re.compile(
+        rf"(?ms)^{re.escape(PREVIEW_START)}[ \t]*\n.*?^{re.escape(PREVIEW_END)}[ \t]*$"
+    )
+    replacement = f"{PREVIEW_START}\n{content + chr(10) if content else ''}{PREVIEW_END}"
+    updated, count = pattern.subn(replacement, body, count=1)
+    if count != 1:
+        raise DevMindError("Knowledge document is missing the managed preview region")
+    return updated.rstrip() + "\n", _content_hash(content)
+
+
+def _validate_managed_regions(
+    body: str, metadata: dict[str, Any], blocks: list[dict[str, Any]]
+) -> None:
+    current_preview_hash = _content_hash(_preview_content(body))
+    expected_preview_hash = metadata.get("managed_preview_hash")
+    if expected_preview_hash is not None and current_preview_hash != expected_preview_hash:
+        raise DevMindError(
+            "the managed quick preview was edited outside DevMind; merge it before writing"
+        )
+    identifiers = [str(item.get("id") or "") for item in blocks]
+    if len(identifiers) != len(set(identifiers)):
+        raise DevMindError("Knowledge learning_blocks contains duplicate block IDs")
+    body_identifiers = re.findall(
+        r'^<!-- devmind:block:start id="([^"]+)" -->$', body, flags=re.MULTILINE
+    )
+    if body.count(BLOCK_END) != len(body_identifiers):
+        raise DevMindError("Knowledge document has unmatched teaching block markers")
+    untracked = set(body_identifiers) - set(identifiers)
+    if untracked:
+        raise DevMindError(
+            "Knowledge document contains untracked teaching blocks: " + ", ".join(sorted(untracked))
+        )
+    for block in blocks:
+        identifier = str(block.get("id") or "")
+        located = _find_block(body, identifier)
+        if located is None:
+            raise DevMindError(f"tracked teaching block marker is missing: {identifier}")
+        if _content_hash(located[2]) != block.get("content_hash"):
+            raise DevMindError(
+                f"teaching block {identifier} was edited outside DevMind; merge it before writing"
+            )
+
+
+def _find_block(body: str, block_id: str) -> tuple[int, int, str] | None:
+    pattern = re.compile(
+        rf'(?ms)^<!-- devmind:block:start id="{re.escape(block_id)}" -->\s*\n(.*?)\n<!-- devmind:block:end -->'
+    )
+    matches = list(pattern.finditer(body))
+    if len(matches) > 1:
+        raise DevMindError(f"duplicate teaching block marker: {block_id}")
+    if not matches:
+        return None
+    match = matches[0]
+    return match.start(), match.end(), match.group(1).strip()
+
+
+def _render_learning_block(block_id: str, content: str) -> str:
+    if "<!-- devmind:" in content:
+        raise DevMindError("teaching_markdown cannot contain DevMind control markers")
+    return (
+        f"{BLOCK_START_TEMPLATE.format(block_id=block_id)}\n\n"
+        f"{content.strip()}\n\n"
+        f"{BLOCK_END}"
+    )
+
+
+def _insert_block_under_heading(
+    body: str, heading_path: list[str], rendered_block: str
+) -> str:
+    lines = body.rstrip().splitlines()
+    if not lines or not re.fullmatch(r"#\s+.+", lines[0]):
+        raise DevMindError("learning-topic Knowledge body must start with one level-1 title")
+    region_start = 1
+    region_end = len(lines)
+    target_index = -1
+    for offset, title in enumerate(heading_path):
+        level = offset + 2
+        pattern = re.compile(rf"^{'#' * level}\s+{re.escape(title)}\s*$")
+        matches = [
+            index
+            for index in range(region_start, region_end)
+            if pattern.fullmatch(lines[index])
+        ]
+        if len(matches) > 1:
+            raise DevMindError(f"duplicate heading under the same parent: {title}")
+        if matches:
+            target_index = matches[0]
+        else:
+            insertion = region_end
+            new_lines = ([""] if insertion and lines[insertion - 1].strip() else []) + [
+                f"{'#' * level} {title}",
+                "",
+            ]
+            lines[insertion:insertion] = new_lines
+            target_index = insertion + (1 if new_lines[0] == "" else 0)
+            region_end += len(new_lines)
+        child_start = target_index + 1
+        child_end = len(lines)
+        for index in range(child_start, len(lines)):
+            match = re.match(r"^(#{1,6})\s+", lines[index])
+            if match and len(match.group(1)) <= level:
+                child_end = index
+                break
+        region_start, region_end = child_start, child_end
+
+    direct_end = region_end
+    for index in range(target_index + 1, region_end):
+        match = re.match(r"^(#{1,6})\s+", lines[index])
+        if match:
+            direct_end = index
+            break
+    addition = ([""] if direct_end and lines[direct_end - 1].strip() else []) + [
+        *rendered_block.splitlines(),
+        "",
+    ]
+    lines[direct_end:direct_end] = addition
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _upsert_outline_content(body: str, heading_path: list[str], content: str) -> str:
+    lines = body.rstrip().splitlines()
+    if not lines or not re.fullmatch(r"#\s+.+", lines[0]):
+        raise DevMindError("learning-topic Knowledge body must start with one level-1 title")
+    region_start = 1
+    region_end = len(lines)
+    target_index = -1
+    for offset, title in enumerate(heading_path):
+        level = offset + 2
+        pattern = re.compile(rf"^{'#' * level}\s+{re.escape(title)}\s*$")
+        matches = [
+            index
+            for index in range(region_start, region_end)
+            if pattern.fullmatch(lines[index])
+        ]
+        if len(matches) > 1:
+            raise DevMindError(f"duplicate heading under the same parent: {title}")
+        if matches:
+            target_index = matches[0]
+        else:
+            insertion = region_end
+            new_lines = ([""] if insertion and lines[insertion - 1].strip() else []) + [
+                f"{'#' * level} {title}",
+                "",
+            ]
+            lines[insertion:insertion] = new_lines
+            target_index = insertion + (1 if new_lines[0] == "" else 0)
+            region_end += len(new_lines)
+        child_start = target_index + 1
+        child_end = len(lines)
+        for index in range(child_start, len(lines)):
+            match = re.match(r"^(#{1,6})\s+", lines[index])
+            if match and len(match.group(1)) <= level:
+                child_end = index
+                break
+        region_start, region_end = child_start, child_end
+
+    direct_end = region_end
+    for index in range(target_index + 1, region_end):
+        if re.match(r"^#{1,6}\s+", lines[index]):
+            direct_end = index
+            break
+    replacement = ["", *content.splitlines(), ""]
+    lines[target_index + 1 : direct_end] = replacement
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _knowledge_outline(body: str) -> list[dict[str, Any]]:
+    outline: list[dict[str, Any]] = []
+    stack: list[str] = []
+    for line in body.splitlines():
+        match = re.match(r"^(#{1,4})\s+(.+?)\s*$", line)
+        if not match:
+            continue
+        level = len(match.group(1))
+        title = match.group(2)
+        if level == 1:
+            stack = [title]
+        else:
+            stack = stack[: level - 1]
+            stack.append(title)
+        outline.append({"level": level, "title": title, "path": list(stack)})
+    return outline
+
+
+def _validate_prefixed_id(value: Any, prefix: str, field: str) -> str:
+    if not isinstance(value, str) or not value.startswith(prefix):
+        raise DevMindError(f"{field} must start with {prefix!r}")
+    return value
+
+
+def _link_knowledge_to_case(
+    root: Path, case_id: str, knowledge_id: str, path: Path, name: str
+) -> None:
+    case = get_case(root, case_id)
+    knowledge_ids = list(case["metadata"].get("knowledge_ids") or [])
+    if knowledge_id in knowledge_ids:
+        return
+    learned = _section_content(case["body"], "Knowledge Learned")
+    knowledge_link = f"- [[{path.stem}|{name}]]"
+    updated_learned = "\n".join(part for part in (learned.rstrip(), knowledge_link) if part)
+    update_case(
+        root,
+        case_id,
+        {
+            "knowledge_ids": [*knowledge_ids, knowledge_id],
+            "sections": {"Knowledge Learned": updated_learned},
+        },
+    )
 
 
 def _require_new_canonical_path(path: Path) -> None:

@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
-from .assets import get_case, get_evidence, get_knowledge
+from .assets import (
+    attach_evidence_to_knowledge,
+    create_or_attach_session_knowledge,
+    get_case,
+    get_evidence,
+    get_knowledge,
+    get_knowledge_outline,
+    record_evidence,
+    update_knowledge_concept_progress,
+    upsert_knowledge_section,
+    update_case,
+)
 from .errors import DevMindError
 from .project import get_project, resolve_project
 from .session import get_session, update_session
@@ -15,6 +27,21 @@ from .util import absolute_path, utc_now
 CONCEPT_STAGES = ("introduced", "explained", "practiced", "verified")
 ASSESSMENT_RESULTS = ("unassessed", "incorrect", "insufficient", "partial", "correct")
 QUESTION_KINDS = ("comprehension", "application", "transfer", "pretest", "exploration")
+QUESTION_CONTEXT_MODES = (
+    "no_code",
+    "inline_excerpt",
+    "inline_pseudocode",
+    "prior_display",
+    "navigation_practice",
+)
+QUESTION_TRANSFORMATIONS = (
+    "condition_change",
+    "boundary_analysis",
+    "debugging",
+    "change_impact",
+    "near_transfer",
+    "comparison",
+)
 SOURCE_EXPOSURE_LEVELS = (
     "agent_inspected",
     "explained_only",
@@ -32,7 +59,12 @@ def record_coverage(vault: str | Path, session_id: str, data: dict[str, Any]) ->
     stage = data.get("stage", "introduced")
     if stage not in CONCEPT_STAGES:
         raise DevMindError(f"invalid concept stage: {stage!r}")
-    knowledge_id = data.get("knowledge_id")
+    knowledge_id = data.get("knowledge_id") or session.get("knowledge_document_id")
+    if session.get("knowledge_document_id") and knowledge_id != session["knowledge_document_id"]:
+        raise DevMindError(
+            f"this Learning Session must record all concepts in Knowledge "
+            f"{session['knowledge_document_id']}"
+        )
     if knowledge_id is not None:
         if not isinstance(knowledge_id, str) or not knowledge_id.startswith("kn_"):
             raise DevMindError("knowledge_id must start with 'kn_'")
@@ -76,6 +108,10 @@ def record_coverage(vault: str | Path, session_id: str, data: dict[str, Any]) ->
         "knowledge_id": knowledge_id or (previous or {}).get("knowledge_id"),
         "stage": stage,
         "taught_summary": taught_summary or (previous or {}).get("taught_summary"),
+        "preview_summary": data.get(
+            "preview_summary", (previous or {}).get("preview_summary")
+        ),
+        "heading_path": data.get("heading_path", (previous or {}).get("heading_path", [])),
         "prerequisite_concepts": _string_list(
             data.get("prerequisite_concepts", (previous or {}).get("prerequisite_concepts", [])),
             "prerequisite_concepts",
@@ -89,12 +125,251 @@ def record_coverage(vault: str | Path, session_id: str, data: dict[str, Any]) ->
         "introduced_at": (previous or {}).get("introduced_at", now),
         "updated_at": now,
     }
+    incoming_block_ids = _string_list(data.get("block_ids", []), "block_ids")
+    item["block_ids"] = list(
+        dict.fromkeys([*((previous or {}).get("block_ids") or []), *incoming_block_ids])
+    )
     if index is None:
         ledger.append(item)
     else:
         ledger[index] = item
     updated = update_session(root, session_id, {"coverage_ledger": ledger})
+    if session.get("knowledge_document_id") and item.get("knowledge_id") == session.get(
+        "knowledge_document_id"
+    ):
+        update_knowledge_concept_progress(
+            root,
+            item["knowledge_id"],
+            learning_session_id=session_id,
+            coverage=item,
+        )
     return {"coverage": item, "session": updated}
+
+
+def record_learning_checkpoint(
+    vault: str | Path, session_id: str, data: dict[str, Any]
+) -> dict[str, Any]:
+    """Persist one teaching checkpoint with a single Agent command."""
+
+    root = absolute_path(vault)
+    session = get_session(root, session_id)
+    knowledge_id = session.get("knowledge_document_id")
+    if not knowledge_id:
+        raise DevMindError(
+            "legacy Learning Session has no Knowledge document; attach one before recording checkpoints"
+        )
+    heading_path = data.get("heading_path")
+    stage = data.get("stage", "explained")
+    concept = data.get("concept")
+    if concept is None and isinstance(heading_path, list) and heading_path:
+        concept = heading_path[-1]
+    concept = _required_string({"concept": concept}, "concept")
+    teaching_markdown = _required_string(data, "teaching_markdown")
+    preview_summary = _required_string(data, "preview_summary")
+    taught_summary = str(data.get("taught_summary") or preview_summary).strip()
+    if stage in {"explained", "practiced", "verified"} and not taught_summary:
+        raise DevMindError("taught_summary or preview_summary is required")
+    expected_revision = data.get("expected_revision")
+    if not isinstance(expected_revision, int) or expected_revision < 0:
+        raise DevMindError("learning checkpoint requires a non-negative expected_revision")
+    if "assessment" in data:
+        _validate_assessment_summary(data["assessment"])
+    validated_source_refs = _source_refs(
+        root, session["project_source_id"], data.get("source_refs", [])
+    )
+    source_exposure = data.get("source_exposure", [])
+    if not isinstance(source_exposure, list) or any(
+        not isinstance(item, dict) for item in source_exposure
+    ):
+        raise DevMindError("source_exposure must be a list of objects")
+    for exposure in source_exposure:
+        if exposure.get("level") == "excerpt_shown":
+            relative_path = _required_string(exposure, "relative_path")
+            if "```" not in teaching_markdown or relative_path not in teaching_markdown:
+                raise DevMindError(
+                    "excerpt_shown requires teaching_markdown to contain the displayed code fence "
+                    "and its relative path"
+                )
+    source_commit = get_case(root, session["learning_case_id"])["metadata"].get(
+        "source_commit"
+    )
+    section = upsert_knowledge_section(
+        root,
+        knowledge_id,
+        learning_session_id=session_id,
+        heading_path=heading_path,
+        teaching_markdown=teaching_markdown,
+        preview_summary=preview_summary,
+        block_id=data.get("block_id"),
+        concept=concept,
+        expected_revision=expected_revision,
+        expected_content_hash=data.get("expected_content_hash"),
+        source_refs=validated_source_refs,
+        source_commit=source_commit,
+    )
+    coverage = record_coverage(
+        root,
+        session_id,
+        {
+            "concept": concept,
+            "knowledge_id": knowledge_id,
+            "stage": stage,
+            "heading_path": heading_path,
+            "taught_summary": taught_summary,
+            "preview_summary": preview_summary,
+            "block_ids": [section["block"]["id"]],
+            "prerequisite_concepts": data.get("prerequisite_concepts", []),
+            "source_refs": validated_source_refs,
+            **({"assessment": data["assessment"]} if "assessment" in data else {}),
+        },
+    )
+    exposures = []
+    for exposure in source_exposure:
+        exposures.append(record_source_exposure(root, session_id, exposure)["source_exposure"])
+    checkpoint = {
+        "kind": "teaching",
+        "concept": concept,
+        "heading_path": heading_path,
+        "stage": stage,
+        "block_id": section["block"]["id"],
+        "content_revision": section["content_revision"],
+        "recorded_at": utc_now(),
+    }
+    updated = update_session(root, session_id, {"last_checkpoint": checkpoint})
+    return {
+        "knowledge_section": section,
+        "coverage": coverage["coverage"],
+        "source_exposure": exposures,
+        "session": updated,
+    }
+
+
+def migrate_legacy_session_knowledge(
+    vault: str | Path, session_id: str, data: dict[str, Any]
+) -> dict[str, Any]:
+    """Merge a legacy multi-node Session into one semantic topic document without deletion."""
+
+    root = absolute_path(vault)
+    session = get_session(root, session_id)
+    if session.get("knowledge_document_id"):
+        raise DevMindError(
+            f"Learning Session already uses Knowledge {session['knowledge_document_id']}"
+        )
+    sections = data.get("sections")
+    if not isinstance(sections, list) or not sections:
+        raise DevMindError(
+            "legacy migration requires sections with concept, heading_path, and Chinese content"
+        )
+    coverage_by_concept = {
+        str(item.get("concept") or "").casefold(): item for item in session["coverage_ledger"]
+    }
+    section_by_concept: dict[str, dict[str, Any]] = {}
+    for section in sections:
+        if not isinstance(section, dict):
+            raise DevMindError("each migration section must be an object")
+        concept = _required_string(section, "concept")
+        key = concept.casefold()
+        if key not in coverage_by_concept:
+            raise DevMindError(f"migration section is not present in coverage: {concept}")
+        if key in section_by_concept:
+            raise DevMindError(f"duplicate migration section for concept: {concept}")
+        if not isinstance(section.get("heading_path"), list):
+            raise DevMindError(f"migration section {concept!r} requires heading_path")
+        _required_string(section, "content")
+        section_by_concept[key] = section
+    missing = [
+        item["concept"]
+        for key, item in coverage_by_concept.items()
+        if key not in section_by_concept
+    ]
+    if missing:
+        raise DevMindError(
+            "migration must place every covered concept in the hierarchy: " + ", ".join(missing)
+        )
+
+    document = create_or_attach_session_knowledge(
+        root,
+        learning_session_id=session_id,
+        learning_case_id=session["learning_case_id"],
+        name=_required_string(data, "name"),
+        category=str(data.get("category") or "engineering"),
+        aliases=data.get("aliases") or [],
+    )
+    updated_coverage = []
+    document_revision = int(document["metadata"].get("content_revision") or 0)
+    for item in session["coverage_ledger"]:
+        section = section_by_concept[item["concept"].casefold()]
+        saved_section = upsert_knowledge_section(
+            root,
+            document["id"],
+            learning_session_id=session_id,
+            heading_path=section["heading_path"],
+            teaching_markdown=section["content"],
+            preview_summary=section.get("preview_summary"),
+            concept=item["concept"],
+            expected_revision=document_revision,
+            source_refs=list(item.get("source_refs") or []),
+            source_commit=get_case(root, session["learning_case_id"])["metadata"].get(
+                "source_commit"
+            ),
+        )
+        document_revision = saved_section["content_revision"]
+        updated_coverage.append(
+            {
+                **item,
+                "knowledge_id": document["id"],
+                "heading_path": section["heading_path"],
+                "preview_summary": saved_section["block"]["preview_summary"],
+                "block_ids": [saved_section["block"]["id"]],
+                "updated_at": utc_now(),
+            }
+        )
+    legacy_ids = sorted(
+        {
+            item.get("knowledge_id")
+            for item in session["coverage_ledger"]
+            if item.get("knowledge_id") and item.get("knowledge_id") != document["id"]
+        }
+    )
+    document_path = Path(document["path"])
+    updated_case = update_case(
+        root,
+        session["learning_case_id"],
+        {
+            "knowledge_ids": [document["id"]],
+            "sections": {
+                "Knowledge Learned": f"- [[{document_path.stem}|{document['metadata']['name']}]]"
+            },
+        },
+    )
+    checkpoint = {
+        "kind": "knowledge_migration",
+        "knowledge_document_id": document["id"],
+        "legacy_knowledge_ids": legacy_ids,
+        "recorded_at": utc_now(),
+    }
+    updated_session = update_session(
+        root,
+        session_id,
+        {
+            "knowledge_document_id": document["id"],
+            "coverage_ledger": updated_coverage,
+            "last_checkpoint": checkpoint,
+        },
+    )
+    for item in updated_coverage:
+        update_knowledge_concept_progress(
+            root,
+            document["id"],
+            learning_session_id=session_id,
+            coverage=item,
+        )
+    return {
+        "knowledge_document": get_knowledge_outline(root, document["id"]),
+        "legacy_knowledge_ids_preserved": legacy_ids,
+        "case": updated_case,
+        "session": updated_session,
+    }
 
 
 def record_source_exposure(
@@ -150,7 +425,8 @@ def record_source_exposure(
 
 
 def check_question(vault: str | Path, session_id: str, data: dict[str, Any]) -> dict[str, Any]:
-    session = get_session(vault, session_id)
+    root = absolute_path(vault)
+    session = get_session(root, session_id)
     kind = _required_string(data, "kind")
     if kind not in QUESTION_KINDS:
         raise DevMindError(f"invalid question kind: {kind!r}")
@@ -165,6 +441,83 @@ def check_question(vault: str | Path, session_id: str, data: dict[str, Any]) -> 
             "reason": "未教学知识只能作为前测或探索，回答错误不得形成负向能力 Evidence。",
             "missing": [],
         }
+    question = _required_string(data, "question")
+    transformation = _required_string(data, "transformation")
+    if transformation not in QUESTION_TRANSFORMATIONS:
+        raise DevMindError(
+            "formal questions require a transformation: "
+            + ", ".join(QUESTION_TRANSFORMATIONS)
+        )
+    novel_context = _required_string(data, "novel_context")
+    expected_reasoning = _string_list(data.get("expected_reasoning"), "expected_reasoning")
+    if not expected_reasoning:
+        raise DevMindError("expected_reasoning must contain at least one reasoning step")
+    context_mode = _required_string(data, "context_mode")
+    if context_mode not in QUESTION_CONTEXT_MODES:
+        raise DevMindError(f"invalid question context_mode: {context_mode!r}")
+    requires_navigation = data.get("requires_user_navigation", False)
+    if not isinstance(requires_navigation, bool):
+        raise DevMindError("requires_user_navigation must be a boolean")
+    navigation_language = re.search(
+        r"(?:请|需要|先)?(?:打开|查找|前往|进入).{0,24}(?:文件|目录|路径|代码)", question
+    )
+    if context_mode == "navigation_practice":
+        if kind not in {"application", "transfer"} or data.get("user_opted_in") is not True:
+            raise DevMindError(
+                "navigation_practice requires an explicit user opt-in and an application/transfer task"
+            )
+        requires_navigation = True
+    elif requires_navigation or navigation_language:
+        raise DevMindError(
+            "formal questions must be self-contained unless the user opted into navigation_practice"
+        )
+    source_refs = _source_refs(root, session["project_source_id"], data.get("source_refs", []))
+    if context_mode in {"inline_excerpt", "inline_pseudocode", "prior_display"} and not source_refs:
+        raise DevMindError(f"{context_mode} requires source_refs")
+    visible_context = data.get("visible_context")
+    if context_mode in {"inline_excerpt", "inline_pseudocode"}:
+        if not isinstance(visible_context, str) or not visible_context.strip():
+            raise DevMindError(f"{context_mode} requires visible_context shown with the question")
+    if context_mode in {"inline_excerpt", "prior_display"}:
+        missing_exposure = []
+        for ref in source_refs:
+            exposure = next(
+                (
+                    item
+                    for item in session["source_exposure"]
+                    if item.get("relative_path") == ref["relative_path"]
+                    and (
+                        not ref.get("symbol")
+                        or not item.get("symbol")
+                        or item.get("symbol") == ref.get("symbol")
+                    )
+                ),
+                None,
+            )
+            if exposure is None or SOURCE_EXPOSURE_LEVELS.index(exposure["level"]) < SOURCE_EXPOSURE_LEVELS.index(
+                "excerpt_shown"
+            ):
+                missing_exposure.append(ref)
+        if missing_exposure:
+            raise DevMindError(
+                f"{context_mode} requires code that was actually shown to the user: {missing_exposure}"
+            )
+    prerequisite = _question_prerequisites(session, kind, concepts)
+    return {
+        **prerequisite,
+        "question": question,
+        "transformation": transformation,
+        "novel_context": novel_context,
+        "expected_reasoning": expected_reasoning,
+        "context_mode": context_mode,
+        "requires_user_navigation": requires_navigation,
+        "source_refs": source_refs,
+    }
+
+
+def _question_prerequisites(
+    session: dict[str, Any], kind: str, concepts: list[str]
+) -> dict[str, Any]:
     required_stage = "practiced" if kind == "transfer" else "explained"
     missing: list[dict[str, str]] = []
     for concept in concepts:
@@ -193,16 +546,24 @@ def record_assessment(vault: str | Path, session_id: str, data: dict[str, Any]) 
     root = absolute_path(vault)
     session = get_session(root, session_id)
     concept = _required_string(data, "concept")
-    kind = _required_string(data, "kind")
+    kind = data.get("kind")
+    if not isinstance(kind, str) or not kind.strip():
+        raise DevMindError(
+            "assessment kind is required; expected payload fields: concept, kind, verdict, "
+            "basis, user_response, claim_checks. kind must be comprehension, application, "
+            "or transfer"
+        )
+    kind = kind.strip()
     if kind not in {"comprehension", "application", "transfer"}:
         raise DevMindError("assessment kind must be comprehension, application, or transfer")
-    gate = check_question(root, session_id, {"kind": kind, "concepts": [concept]})
+    gate = _question_prerequisites(session, kind, [concept])
     if not gate["allowed"]:
         raise DevMindError(f"question prerequisite is not satisfied: {gate['missing']}")
     verdict = _required_string(data, "verdict")
     if verdict not in ASSESSMENT_RESULTS or verdict == "unassessed":
         raise DevMindError("assessment verdict must be incorrect, insufficient, partial, or correct")
     basis = _required_string(data, "basis")
+    user_response = _required_string(data, "user_response")
     claim_checks = data.get("claim_checks")
     if not isinstance(claim_checks, list) or not claim_checks:
         raise DevMindError("claim_checks must be a non-empty list")
@@ -232,20 +593,68 @@ def record_assessment(vault: str | Path, session_id: str, data: dict[str, Any]) 
         evidence = get_evidence(root, evidence_id)["metadata"]
         if evidence.get("learning_case_id") != session["learning_case_id"]:
             raise DevMindError(f"Evidence {evidence_id} does not belong to this Learning Case")
-    assessment = {
-        "kind": kind,
-        "result": verdict,
-        "basis": basis,
-        "user_response": _required_string(data, "user_response"),
-        "claim_checks": checked_claims,
-        "evidence_ids": evidence_ids,
-        "assessed_at": utc_now(),
-    }
     index = _find_concept(session["coverage_ledger"], concept, None)
     if index is None:
         raise DevMindError(f"concept is not in the coverage ledger: {concept}")
     ledger = list(session["coverage_ledger"])
     item = dict(ledger[index])
+    knowledge_id = item.get("knowledge_id") or session.get("knowledge_document_id")
+    if not knowledge_id:
+        raise DevMindError("assessment concept is not linked to a Knowledge document")
+    for evidence_id in evidence_ids:
+        evidence = get_evidence(root, evidence_id)["metadata"]
+        if evidence.get("knowledge_id") != knowledge_id:
+            raise DevMindError(f"Evidence {evidence_id} does not belong to Knowledge {knowledge_id}")
+    for evidence_id in evidence_ids:
+        attach_evidence_to_knowledge(root, knowledge_id, evidence_id)
+    if data.get("create_evidence", True) and not evidence_ids:
+        source = next(
+            (
+                ref
+                for claim in checked_claims
+                for ref in claim.get("source_refs", [])
+            ),
+            {},
+        )
+        evidence_type = {
+            "comprehension": "explanation",
+            "application": "practice",
+            "transfer": "transfer",
+        }[kind]
+        signal = {
+            "correct": "positive",
+            "partial": "uncertainty",
+            "insufficient": "uncertainty",
+            "incorrect": "negative",
+        }[verdict]
+        created = record_evidence(
+            root,
+            {
+                "knowledge_id": knowledge_id,
+                "candidate_concept": concept,
+                "learning_case_id": session["learning_case_id"],
+                "project_source_id": session["project_source_id"],
+                "type": evidence_type,
+                "signal": signal,
+                "attribution": "user",
+                "source": source,
+                "context": f"对“{concept}”进行{kind}验证",
+                "user_demonstration": f"用户回答：{user_response}",
+                "agent_assessment": f"判定为{_assessment_label(verdict)}：{basis}",
+                "verification": _assessment_verification(checked_claims),
+            },
+        )
+        evidence_ids.append(created["id"])
+        attach_evidence_to_knowledge(root, knowledge_id, created["id"])
+    assessment = {
+        "kind": kind,
+        "result": verdict,
+        "basis": basis,
+        "user_response": user_response,
+        "claim_checks": checked_claims,
+        "evidence_ids": evidence_ids,
+        "assessed_at": utc_now(),
+    }
     item["assessment"] = assessment
     if verdict == "correct":
         target = {"comprehension": "explained", "application": "practiced", "transfer": "verified"}[kind]
@@ -254,10 +663,18 @@ def record_assessment(vault: str | Path, session_id: str, data: dict[str, Any]) 
     item["updated_at"] = utc_now()
     ledger[index] = item
     updated = update_session(root, session_id, {"coverage_ledger": ledger})
+    if session.get("knowledge_document_id") == knowledge_id:
+        update_knowledge_concept_progress(
+            root,
+            knowledge_id,
+            learning_session_id=session_id,
+            coverage=item,
+        )
     return {
         "assessment": assessment,
         "coverage": item,
-        "evidence_ready": verdict in {"partial", "correct"},
+        "evidence_ids": evidence_ids,
+        "evidence_recorded": bool(evidence_ids),
         "session": updated,
     }
 
@@ -279,6 +696,16 @@ def audit_session_integrity(vault: str | Path, session_id: str) -> dict[str, Any
         project = None
     if case and case["metadata"].get("project_source_id") != session["project_source_id"]:
         errors.append("Learning Session Project Source does not match its Learning Case")
+    knowledge_document_id = session.get("knowledge_document_id")
+    if knowledge_document_id:
+        try:
+            document = get_knowledge(root, knowledge_document_id)
+            if document["metadata"].get("document_kind") != "learning_topic":
+                errors.append("Session Knowledge document is not a learning_topic document")
+            if session_id not in (document["metadata"].get("learning_session_ids") or []):
+                errors.append("Session Knowledge document does not link back to the Learning Session")
+        except DevMindError as exc:
+            errors.append(str(exc))
     for item in session["coverage_ledger"]:
         knowledge_id = item.get("knowledge_id")
         if knowledge_id:
@@ -330,6 +757,9 @@ def resume_context(vault: str | Path, session_id: str) -> dict[str, Any]:
             )
         evidence_ids.extend((item.get("assessment") or {}).get("evidence_ids", []))
     next_action = session.get("current_step") or session.get("current_stage")
+    knowledge_document = None
+    if session.get("knowledge_document_id"):
+        knowledge_document = get_knowledge_outline(root, session["knowledge_document_id"])
     return {
         "resume_allowed": True,
         "integrity": integrity,
@@ -347,6 +777,7 @@ def resume_context(vault: str | Path, session_id: str) -> dict[str, Any]:
         "coverage_ledger": session["coverage_ledger"],
         "source_exposure": session["source_exposure"],
         "knowledge_states": knowledge_states,
+        "knowledge_document": knowledge_document,
         "evidence_ids": sorted(set(evidence_ids)),
         "misconceptions": session["misconceptions"],
         "pending_items": session["pending_items"],
@@ -356,8 +787,6 @@ def resume_context(vault: str | Path, session_id: str) -> dict[str, Any]:
 
 def _find_concept(items: list[dict[str, Any]], concept: str, knowledge_id: str | None) -> int | None:
     for index, item in enumerate(items):
-        if knowledge_id and item.get("knowledge_id") == knowledge_id:
-            return index
         if str(item.get("concept") or "").casefold() == concept.casefold():
             return index
     return None
@@ -412,3 +841,24 @@ def _string_list(value: Any, field: str) -> list[str]:
     if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
         raise DevMindError(f"{field} must be a list of non-empty strings")
     return list(dict.fromkeys(item.strip() for item in value))
+
+
+def _assessment_label(value: str) -> str:
+    return {
+        "correct": "正确",
+        "partial": "部分正确",
+        "insufficient": "信息不足",
+        "incorrect": "错误",
+    }[value]
+
+
+def _assessment_verification(claims: list[dict[str, Any]]) -> str:
+    lines = []
+    for claim in claims:
+        refs = "、".join(ref["relative_path"] for ref in claim.get("source_refs", []))
+        suffix = f"；来源：{refs}" if refs else ""
+        lines.append(
+            f"{claim['claim']}：{_assessment_label(claim['verdict'])}，{claim['basis']}{suffix}"
+        )
+    return "\n".join(lines)
+    create_or_attach_session_knowledge,

@@ -44,8 +44,16 @@ Start a selected verified Feature:
 
 ```bash
 devmind learning start --project-source-id ps_ID --feature-id feature_ID \
+  --knowledge-title "GitLab CI-CD 学习" \
+  --knowledge-subject "GitLab" \
   [--claude-session-id ID] [--transcript-path PATH]
 ```
+
+`learning start` creates one `learning_topic` Knowledge document under
+`knowledge/engineering/<knowledge-subject>/` and stores its ID in the Session.
+The title must be a meaningful Chinese topic. To continue an
+existing topic, inspect it first and pass `--knowledge-document-id kn_ID`;
+every concept in the Session will then update that same document.
 
 Never start `documented_unverified` without first locating implementation
 evidence and writing a validated index.
@@ -63,22 +71,104 @@ devmind learning resume-context ls_ID
 devmind learning complete ls_ID --json FILE
 ```
 
-Incremental learning state must be written throughout the case:
+After each substantive explanation, use one composite checkpoint rather than
+requiring the Agent to remember separate content, coverage, and exposure calls:
 
 ```bash
-devmind learning coverage ls_ID --json FILE
-devmind learning source-exposure ls_ID --json FILE
+devmind learning checkpoint ls_ID --json FILE
 devmind learning question-check ls_ID --json FILE
 devmind learning assess ls_ID --json FILE
 ```
 
-`coverage` records `introduced → explained → practiced → verified` separately
-from Knowledge state. `source-exposure` records Agent inspection, explanation,
-display, and active user interaction without pretending tool reads were seen.
-`question-check` blocks formal questions whose prerequisites were not taught;
+Checkpoint payload:
+
+```json
+{
+  "heading_path": ["流水线创建流程", "配置解析", "YAML 校验"],
+  "concept": "YAML 配置校验",
+  "teaching_markdown": "GitLab 在创建 Pipeline 前解析并校验配置。这里保存用户实际看到的完整讲解、流程、例子、边界和必要代码，而不是缩写摘要。",
+  "preview_summary": "GitLab 在创建 Pipeline 前校验配置，语法或结构错误会阻止创建。",
+  "expected_revision": 0,
+  "stage": "explained",
+  "prerequisite_concepts": ["Pipeline 创建流程"],
+  "source_refs": [
+    {"relative_path": "lib/gitlab/ci/yaml_processor.rb", "symbol": "YamlProcessor"}
+  ],
+  "source_exposure": [
+    {
+      "relative_path": "lib/gitlab/ci/yaml_processor.rb",
+      "symbol": "YamlProcessor",
+      "level": "explained_only",
+      "purpose": "解释配置校验边界"
+    }
+  ]
+}
+```
+
+`heading_path` contains one to three meaningful Chinese headings mapped to H2–H4.
+The Core appends a stable teaching block under that path and rebuilds the managed
+`快速预览` bullets from `preview_summary`. `teaching_markdown` is the complete
+user-visible learning content; it must not be reduced to a recap. Updating an
+existing block additionally requires `block_id` and `expected_content_hash` from
+the previous result. `expected_revision` rejects stale document writes. The Core records
+`introduced → explained → practiced → verified` separately from Knowledge
+ability state. It also mirrors the concept's stage, heading path, taught summary,
+and assessment into Knowledge `concept_progress`, so the Knowledge file contains
+both the organized notes and auditable mastery context. `source_exposure` records Agent inspection, explanation, display,
+and active user interaction without pretending tool reads were seen. The legacy
+`learning coverage` and `learning source-exposure` commands remain available for
+targeted repair, but are not the normal teaching path.
+
+Every command result is mandatory. On exit status 2, inspect the complete error,
+correct the payload, and retry before continuing; never abandon a failed state
+transition and fall back to chat memory.
+
+Formal question-check payload:
+
+```json
+{
+  "kind": "application",
+  "concepts": ["YAML 配置校验"],
+  "question": "如果语法校验通过但结构校验失败，Pipeline 会进入哪个后续阶段？为什么？",
+  "transformation": "condition_change",
+  "novel_context": "把一般校验失败细化为语法通过、结构失败。",
+  "expected_reasoning": ["区分两类校验", "判断创建流程是否继续"],
+  "context_mode": "no_code",
+  "requires_user_navigation": false,
+  "source_refs": []
+}
+```
+
+`transformation` must be `condition_change|boundary_analysis|debugging|change_impact|near_transfer|comparison`.
+`context_mode` must be `no_code|inline_excerpt|inline_pseudocode|prior_display|navigation_practice`.
+Source-dependent questions must include visible context or refer to a previously displayed excerpt.
+`navigation_practice` additionally requires `user_opted_in: true` and is limited to application/transfer.
+`question-check` also blocks formal questions whose prerequisites were not taught;
 pretests/exploration explicitly disallow negative Evidence. `assess` requires
 claim-by-claim judgments and real project source references for a `partial` or
-`correct` result.
+`correct` result. It creates and attaches immutable Evidence by default.
+
+Assessment payload (all shown fields are required except `create_evidence`):
+
+```json
+{
+  "concept": "YAML 配置校验",
+  "kind": "comprehension",
+  "verdict": "partial",
+  "basis": "用户指出了校验阶段，但遗漏结构校验失败的影响。",
+  "user_response": "用户回答的忠实中文摘要。",
+  "claim_checks": [
+    {
+      "claim": "配置在 Pipeline 创建前校验",
+      "verdict": "correct",
+      "basis": "与实际调用位置一致。",
+      "source_refs": [
+        {"relative_path": "lib/gitlab/ci/yaml_processor.rb", "symbol": "YamlProcessor"}
+      ]
+    }
+  ]
+}
+```
 
 `resume-context` first audits canonical references and source commit drift, then
 hydrates coverage, source exposure, Evidence, Knowledge estimates,
@@ -99,6 +189,8 @@ devmind knowledge consolidate --json FILE
 devmind knowledge query [TEXT]
 devmind knowledge find NAME
 devmind knowledge get kn_ID
+devmind knowledge outline kn_ID
+devmind knowledge section-upsert kn_ID --learning-session-id ls_ID --json FILE
 ```
 
 Evidence is immutable. Positive Evidence requires `attribution: user`; AI or
@@ -106,9 +198,24 @@ mixed authorship is rejected. A payload must include exact Case/Project/
 Knowledge IDs, interaction `type`, qualitative `signal`, minimal source,
 `user_demonstration`, `agent_assessment`, and `verification`.
 
-Consolidation searches names and aliases before creating a node. It enforces
-application and mastered invariants and only accepts `mental_model` when
+New Sessions use one topic document and update it through `learning checkpoint`.
+`knowledge consolidate` remains compatible with legacy standalone concept nodes.
+Its input accepts `learning_case_ids`, `source_cases`, or `learned_from`; all map
+to the stored canonical `learned_from` field, and conflicting aliases are rejected.
+Teaching without Evidence defaults to `unknown`, not `exposed`. Consolidation
+enforces application/mastered invariants and only accepts `mental_model` when
 `mental_model_verified: true`.
+
+Legacy Sessions with multiple concept files are not mutated automatically. Migrate
+one explicitly after supplying a complete semantic structure:
+
+```bash
+devmind learning migrate-knowledge ls_ID --json FILE
+```
+
+The payload requires `name` plus one `{concept, heading_path, content}` section
+for every existing coverage item. Migration points the Case and Session to the
+new topic document and preserves every old Knowledge file for recovery.
 
 ## Validation and recovery
 

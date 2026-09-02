@@ -13,6 +13,7 @@ PREFIXES = {
     "lc": "lc_",
     "ls": "ls_",
     "ps": "ps_",
+    "tb": "tb_",
 }
 
 

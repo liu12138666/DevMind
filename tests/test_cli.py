@@ -114,10 +114,73 @@ class CliTests(unittest.TestCase):
             project_id,
             "--feature-id",
             feature["id"],
+            "--knowledge-subject",
+            "Inventory",
         )
         self.assertEqual(0, started.returncode, started.stderr)
         started_data = json.loads(started.stdout)
         case_id = started_data["case"]["id"]
+        session_id = started_data["session"]["id"]
+        session_knowledge_id = started_data["knowledge_document"]["id"]
+        session_knowledge_path = started_data["knowledge_document"]["path"]
+        self.assertIn("学习", Path(session_knowledge_path).name)
+        self.assertNotIn(session_knowledge_id, Path(session_knowledge_path).name)
+        self.assertEqual("engineering/Inventory", started_data["knowledge_document"]["metadata"]["category"])
+
+        checkpoint_payload = self.write_json(
+            "checkpoint.json",
+            {
+                "heading_path": ["条目创建流程", "服务层处理"],
+                "concept": "服务层处理",
+                "teaching_markdown": (
+                    "服务层接收路由传入的数据，并调用持久化逻辑保存条目。它隔离了 HTTP "
+                    "入口与具体数据写入，使路由不必承担业务编排职责。"
+                ),
+                "preview_summary": "服务层隔离 HTTP 入口与持久化操作并承担业务编排。",
+                "expected_revision": 0,
+                "stage": "explained",
+                "source_refs": [
+                    {"relative_path": "services/item.ts", "symbol": "createItem"}
+                ],
+                "source_exposure": [
+                    {
+                        "relative_path": "services/item.ts",
+                        "symbol": "createItem",
+                        "level": "explained_only",
+                        "purpose": "说明服务层职责",
+                    }
+                ],
+            },
+        )
+        checkpoint = self.run_cli(
+            "learning", "checkpoint", session_id, "--json", str(checkpoint_payload)
+        )
+        self.assertEqual(0, checkpoint.returncode, checkpoint.stderr)
+        checkpoint_data = json.loads(checkpoint.stdout)
+        self.assertEqual(session_knowledge_id, checkpoint_data["coverage"]["knowledge_id"])
+
+        outline = self.run_cli("knowledge", "outline", session_knowledge_id)
+        self.assertEqual(0, outline.returncode, outline.stderr)
+        outline_titles = [item["title"] for item in json.loads(outline.stdout)["outline"]]
+        self.assertIn("条目创建流程", outline_titles)
+        self.assertIn("服务层处理", outline_titles)
+
+        invalid_assessment_payload = self.write_json(
+            "invalid-assessment.json",
+            {
+                "concept": "服务层处理",
+                "verdict": "correct",
+                "basis": "测试缺少 kind 时的错误。",
+                "user_response": "用户回答。",
+                "claim_checks": [],
+            },
+        )
+        invalid_assessment = self.run_cli(
+            "learning", "assess", session_id, "--json", str(invalid_assessment_payload)
+        )
+        self.assertEqual(2, invalid_assessment.returncode)
+        self.assertIn("expected payload fields", invalid_assessment.stderr)
+        self.assertIn("comprehension, application, or transfer", invalid_assessment.stderr)
 
         knowledge_payload = self.write_json(
             "knowledge.json",

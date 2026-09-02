@@ -45,6 +45,9 @@
 - stable ID；
 - Project Source 注册；
 - Session state；
+- 为每个新 Learning Session 创建或绑定唯一的主题 Knowledge 文档；
+- 按语义标题路径追加或精确更新完整 teaching block，重建快速预览，并同步覆盖与源码接触记录；
+- 使用文档 revision、block hash 和不可见边界保护用户手工编辑；
 - atomic write；
 - registry 更新；
 - 目录扫描与 `knowledge-structure.md` 同步；
@@ -58,7 +61,9 @@ Core 不判断“用户是否理解 Transaction”。
 - SessionStart：发现 paused case 并把最小上下文提供给 Claude。
 - SessionEnd：快速标记 active case 为 paused，记录 `session_id/transcript_path/reason`。
 
-不得把 Knowledge 行为写进 Hook。
+当前版本不得把 Knowledge 语义整理行为写进 Hook。学习中的组合检查点由前台 Agent
+静默调用 Core 完成；后台无感写入的可行性与推荐演进方案见
+`12-background-knowledge-writing-analysis.md`。
 
 ## 3. Plugin 目录
 
@@ -105,7 +110,8 @@ Claude Code Plugin 的 `skills/`、`hooks/` 位于插件根目录；`.claude-plu
 ```text
 Project Source ── provides context ──> Learning Case
                                       │
-                                      └──> Evidence ──> Knowledge
+                                      ├──> Learning Session ──> one Knowledge document
+                                      └──> Evidence ──────────> Knowledge
 ```
 
 ## 6. 可移植性

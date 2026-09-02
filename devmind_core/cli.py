@@ -17,9 +17,11 @@ from .assets import (
     get_case,
     get_evidence,
     get_knowledge,
+    get_knowledge_outline,
     query_knowledge,
     record_evidence,
     update_case,
+    upsert_knowledge_section,
 )
 from .config import CONFIG_DIR_ENV, get_config, set_vault
 from .errors import DevMindError
@@ -28,8 +30,10 @@ from .hooks import session_start as hook_session_start
 from .ids import PREFIXES, new_id
 from .learning_state import (
     check_question,
+    migrate_legacy_session_knowledge,
     record_assessment,
     record_coverage,
+    record_learning_checkpoint,
     record_source_exposure,
     resume_context,
 )
@@ -192,6 +196,14 @@ def build_parser() -> argparse.ArgumentParser:
     knowledge_query = knowledge_commands.add_parser("query")
     knowledge_query.add_argument("query", nargs="?")
     knowledge_query.add_argument("--vault")
+    knowledge_outline = knowledge_commands.add_parser("outline")
+    knowledge_outline.add_argument("id")
+    knowledge_outline.add_argument("--vault")
+    knowledge_section = knowledge_commands.add_parser("section-upsert")
+    knowledge_section.add_argument("id")
+    knowledge_section.add_argument("--learning-session-id", required=True)
+    knowledge_section.add_argument("--json", required=True)
+    knowledge_section.add_argument("--vault")
 
     learning = subparsers.add_parser("learning", help="transition the learning workflow")
     learning_commands = learning.add_subparsers(dest="learning_command", required=True)
@@ -200,6 +212,10 @@ def build_parser() -> argparse.ArgumentParser:
     learning_start.add_argument("--feature-id", required=True)
     learning_start.add_argument("--claude-session-id")
     learning_start.add_argument("--transcript-path")
+    learning_start.add_argument("--knowledge-title")
+    learning_start.add_argument("--knowledge-category")
+    learning_start.add_argument("--knowledge-subject")
+    learning_start.add_argument("--knowledge-document-id")
     learning_start.add_argument("--vault")
     learning_complete = learning_commands.add_parser("complete")
     learning_complete.add_argument("session_id")
@@ -218,7 +234,8 @@ def build_parser() -> argparse.ArgumentParser:
     learning_exposure.add_argument("--json", required=True)
     learning_exposure.add_argument("--vault")
     learning_question = learning_commands.add_parser(
-        "question-check", help="check whether a question only uses taught prerequisites"
+        "question-check",
+        help="validate taught prerequisites, self-contained context, and reasoning transformation",
     )
     learning_question.add_argument("session_id")
     learning_question.add_argument("--json", required=True)
@@ -234,6 +251,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     learning_resume_context.add_argument("session_id")
     learning_resume_context.add_argument("--vault")
+    learning_checkpoint = learning_commands.add_parser(
+        "checkpoint", help="persist a teaching section and its coverage state with one command"
+    )
+    learning_checkpoint.add_argument("session_id")
+    learning_checkpoint.add_argument("--json", required=True)
+    learning_checkpoint.add_argument("--vault")
+    learning_migrate = learning_commands.add_parser(
+        "migrate-knowledge", help="merge a legacy Session into one topic Knowledge document"
+    )
+    learning_migrate.add_argument("session_id")
+    learning_migrate.add_argument("--json", required=True)
+    learning_migrate.add_argument("--vault")
 
     schema = subparsers.add_parser("schema", help="validate canonical and runtime Vault data")
     schema_commands = schema.add_subparsers(dest="schema_command", required=True)
@@ -384,6 +413,37 @@ def dispatch(args: argparse.Namespace) -> Any:
             return get_knowledge(vault, args.id)
         if args.knowledge_command == "find":
             return find_knowledge(vault, args.name)
+        if args.knowledge_command == "outline":
+            return get_knowledge_outline(vault, args.id)
+        if args.knowledge_command == "section-upsert":
+            section = _read_json_file(args.json)
+            return upsert_knowledge_section(
+                vault,
+                args.id,
+                learning_session_id=args.learning_session_id,
+                heading_path=section.get("heading_path"),
+                content=(
+                    str(section["content"])
+                    if section.get("content") is not None
+                    else None
+                ),
+                teaching_markdown=(
+                    str(section["teaching_markdown"])
+                    if section.get("teaching_markdown") is not None
+                    else None
+                ),
+                preview_summary=(
+                    str(section["preview_summary"])
+                    if section.get("preview_summary") is not None
+                    else None
+                ),
+                block_id=section.get("block_id"),
+                concept=section.get("concept"),
+                expected_revision=section.get("expected_revision"),
+                expected_content_hash=section.get("expected_content_hash"),
+                source_refs=section.get("source_refs"),
+                source_commit=section.get("source_commit"),
+            )
         return query_knowledge(vault, args.query)
 
     if args.command == "learning":
@@ -395,6 +455,10 @@ def dispatch(args: argparse.Namespace) -> Any:
                 args.feature_id,
                 claude_session_id=args.claude_session_id,
                 transcript_path=args.transcript_path,
+                knowledge_title=args.knowledge_title,
+                knowledge_category=args.knowledge_category,
+                knowledge_subject=args.knowledge_subject,
+                knowledge_document_id=args.knowledge_document_id,
             )
         if args.learning_command == "coverage":
             return record_coverage(vault, args.session_id, _read_json_file(args.json))
@@ -406,6 +470,12 @@ def dispatch(args: argparse.Namespace) -> Any:
             return record_assessment(vault, args.session_id, _read_json_file(args.json))
         if args.learning_command == "resume-context":
             return resume_context(vault, args.session_id)
+        if args.learning_command == "checkpoint":
+            return record_learning_checkpoint(vault, args.session_id, _read_json_file(args.json))
+        if args.learning_command == "migrate-knowledge":
+            return migrate_legacy_session_knowledge(
+                vault, args.session_id, _read_json_file(args.json)
+            )
         completion = _read_json_file(args.json)
         return complete_learning_case(
             vault,

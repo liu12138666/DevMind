@@ -32,6 +32,7 @@ Agent 可自动创建普通子目录，例如：
 ```text
 backend/database/mysql/
 ai/rag/vector-search/
+engineering/GitLab/
 ```
 
 Agent 想创建新的一级分类（如 `security/`）必须先询问用户。
@@ -56,3 +57,15 @@ Agent 想创建新的一级分类（如 `security/`）必须先询问用户。
 ## 5. 笔记语言
 
 Knowledge、Evidence、Learning Case 和知识结构索引的人类可读标题与正文使用简体中文。专业名词可保留英文，例如 Transformer 模型、Vue 框架、CI/CD；代码、命令、路径、符号、结构化字段和必要原文保持原样。稳定 schema 字段与枚举值不因本地化而改变。
+
+## 6. Knowledge 文档组织
+
+- 一个新 Learning Session 只绑定一个主题 Knowledge 文件；同一主题的后续 Session 可显式复用。
+- 项目学习默认进入 `knowledge/engineering/<项目主体>/`，例如 `knowledge/engineering/GitLab/`；不得使用含义不明确的 `project-learning` 目录。
+- 文件名由实际中文主题生成，例如 `Git版本控制学习.md`，不得把 ID 或时间戳作为主要文件名。
+- 一级标题是核心主题，二至四级标题是实际中文知识模块、知识点和子知识点。
+- 新内容优先合并到已有语义父级；禁止用交互次数、用户问题、AI 回答或知识点编号组织。
+- Knowledge 是整理后的连续学习笔记，不是 transcript。对话原文仅作为来源，不直接复制为正文。
+- 文档顶部的“快速预览”由各 teaching block 的知识结论生成；正文 block 保存用户实际看到的完整学习内容，允许优化排版但不得压缩为摘要。
+- 源码路径、符号和 commit 在相关知识段落中就近标注，不生成独立“源码索引”。
+- `<!-- devmind:preview:* -->` 与 `<!-- devmind:block:* -->` 是阅读模式不可见的受控边界。Core 只精确更新受控区域并保留标记外的用户内容；检测到受控内容被手工修改时必须停止覆盖并先合并。

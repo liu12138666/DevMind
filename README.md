@@ -6,7 +6,7 @@
 
 **从真实项目中学习工程能力，把每一次理解沉淀为真正属于你的知识资产。**
 
-[![Version](https://img.shields.io/badge/version-1.3.0-7C3AED?style=flat-square)](https://github.com/liu12138666/DevMind)
+[![Version](https://img.shields.io/badge/version-1.4.0-7C3AED?style=flat-square)](https://github.com/liu12138666/DevMind)
 [![Claude Code](https://img.shields.io/badge/Claude_Code-Plugin-D97757?style=flat-square)](https://docs.anthropic.com/en/docs/claude-code)
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 ![Tests](https://img.shields.io/badge/tests-49%20passed-22C55E?style=flat-square)
@@ -85,12 +85,18 @@ Knowledge State 使用 `unknown → exposed → understanding → applying → m
 
 ### 5. Local-first 的知识资产
 
-知识节点、Learning Case、Evidence 和 Session 都保存在用户选择的本地 Markdown Vault 中：
+主题 Knowledge 文档、Learning Case、Evidence 和 Session 都保存在用户选择的本地 Markdown Vault 中：
 
 - 不依赖隐藏数据库；
 - 不把唯一知识副本锁在插件缓存或远端 SaaS；
 - Obsidian 是增强体验，而不是运行依赖；
 - 注册表和索引均可从规范 Markdown 重建。
+
+每个新 Learning Session 只绑定一个 Knowledge 文件，学习过程中持续把新内容合并到
+中文语义标题结构中，而不是为每个知识点创建碎片文件。明确继续同一主题时可以复用
+已有主题文档；项目笔记默认位于 `knowledge/engineering/GitLab/` 这类主体目录，文件名
+采用 `GitLab CI-CD学习.md` 这类可读中文名称。用户看到的完整教学内容以稳定 block
+写入正文，文档顶部“快速预览”只汇总知识结论。
 
 ### 6. 可暂停、可恢复、可跨项目复用
 
@@ -184,6 +190,7 @@ DevMindVault/
 │   ├── backend/
 │   ├── ai/
 │   └── engineering/
+│       └── GitLab/        # 按项目主体组织项目学习笔记
 ├── cases/                  # 真实功能学习案例
 ├── evidence/               # 不可变的学习证据
 ├── learning/sessions/      # 跨 Claude 会话的学习状态
@@ -193,7 +200,13 @@ DevMindVault/
     └── state/              # 轻量运行状态
 ```
 
-目录用于人类导航，稳定 ID 和图关系用于语义关联。移动知识文件不会改变它的身份；派生索引损坏或删除后也可以从 canonical Markdown 重建。
+目录用于人类导航，稳定 ID 和图关系用于语义关联。Knowledge 正文按实际中文知识点的
+父子关系使用 H2–H4 组织，不按对话轮次组织。移动知识文件不会改变它的身份；派生索引
+损坏或删除后也可以从 canonical Markdown 重建。
+
+每个完整教学单元都有不可见的稳定 block 边界。新增内容按 block 追加，修正内容按 ID
+精确更新；revision 和正文 hash 会阻止陈旧写入或用户手工修改被静默覆盖。代码路径、
+符号和 commit 跟随相关知识就近标注，不生成单独源码索引。
 
 仓库中提供了可直接阅读的 [示例 Vault](examples/sample-vault/) 和 [知识结构示例](examples/knowledge-structure.md)。
 
@@ -267,7 +280,7 @@ DevMind 默认只使用当前本地工作区、项目自带文档与用户选择
 
 ## v1 的边界
 
-当前 v1.3.0 聚焦 **主动的项目驱动学习**：用户通过 `/devmind:learn` 明确开始学习，并可在 Learning Case 中切换 Learning / Assist Mode。它不会在后台自动观察所有日常开发会话，也不会把 AI 完成的工作自动转换为用户能力证据。
+当前 v1.4.0 聚焦 **主动的项目驱动学习**：用户通过 `/devmind:learn` 明确开始学习，并可在 Learning Case 中切换 Learning / Assist Mode。知识记录采用不播报状态的同步组合检查点；当前不会启动后台 Agent 自动观察所有日常开发会话，也不会把 AI 完成的工作自动转换为用户能力证据。真正异步写入的分析见 [后台 Knowledge 写入架构分析](docs/12-background-knowledge-writing-analysis.md)。
 
 这个边界是刻意的：知识状态应该来自可解释、可追溯的学习行为，而不是对聊天历史的乐观猜测。
 

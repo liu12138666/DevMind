@@ -9,9 +9,9 @@ description: 利用用户现有知识图谱检查、诊断并最小化补齐当�
 
 凡是向用户提问或向 Vault 写入人类可读内容，必须先读取并严格遵循 `${CLAUDE_PLUGIN_ROOT}/references/interaction-style.md`。
 
-1. Search existing Knowledge Nodes before creating or teaching anything new.
+1. Read the current Session Knowledge outline and query existing topic documents before teaching anything new. During an active Session, prerequisites are added under the same assigned Knowledge document rather than creating a per-concept file.
 2. Judge whether current state/confidence/evidence supports the target depth of the current Feature.
 3. If uncertain, ask at most the smallest high-information check needed.
 4. If insufficient, ask whether the user wants to learn the prerequisite now.
 5. Teach only the minimum depth needed to unblock the Feature; do not recursively expand into unrelated internals.
-6. During later learning, any new misconception about the prerequisite creates new Evidence and may require re-evaluation/repair.
+6. Persist the prerequisite explanation through `learning checkpoint` under a meaningful Chinese heading path. During later learning, any new misconception about the prerequisite creates new Evidence and may require re-evaluation/repair.

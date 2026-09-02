@@ -3,14 +3,26 @@
 from __future__ import annotations
 
 import json
+import re
+import unicodedata
 from pathlib import Path
 from typing import Any
 
 from .analysis import read_project_index
-from .assets import _section_content, create_case, get_case, get_evidence, get_knowledge, update_case
+from .assets import (
+    _section_content,
+    create_case,
+    create_or_attach_session_knowledge,
+    get_case,
+    get_evidence,
+    get_knowledge,
+    get_knowledge_outline,
+    update_case,
+)
 from .errors import DevMindError
-from .project import get_project
-from .session import create_session, get_session, update_session
+from .ids import new_id
+from .project import get_project, update_project
+from .session import create_session, get_session, list_sessions, update_session
 
 
 def start_learning_case(
@@ -20,8 +32,22 @@ def start_learning_case(
     *,
     claude_session_id: str | None = None,
     transcript_path: str | None = None,
+    knowledge_title: str | None = None,
+    knowledge_category: str | None = None,
+    knowledge_subject: str | None = None,
+    knowledge_document_id: str | None = None,
 ) -> dict[str, Any]:
     project = get_project(vault, project_source_id)
+    active = list_sessions(vault, project_source_id=project_source_id, status="active")
+    if active:
+        raise DevMindError(
+            f"Project Source already has active Learning Session {active[0]['id']}; "
+            "resume or pause it before starting another Case"
+        )
+    subject = _knowledge_subject(project, knowledge_subject)
+    if knowledge_subject and project.get("knowledge_subject") != subject:
+        project = update_project(vault, project_source_id, {"knowledge_subject": subject})
+    topic_category = knowledge_category or f"engineering/{_category_segment(subject)}"
     index = read_project_index(vault, project_source_id)
     feature = next(
         (item for item in index["feature_inventory"] if item.get("id") == feature_id),
@@ -60,18 +86,60 @@ def start_learning_case(
                 "reason": None,
             }
         )
+    session_id = new_id("ls")
+    if knowledge_document_id:
+        existing_knowledge = get_knowledge(vault, knowledge_document_id)
+        topic_title = knowledge_title or str(existing_knowledge["metadata"]["name"])
+    else:
+        topic_title = knowledge_title or f"{feature['name']}学习"
+    knowledge_document = create_or_attach_session_knowledge(
+        vault,
+        learning_session_id=session_id,
+        learning_case_id=case["id"],
+        name=topic_title,
+        category=topic_category,
+        knowledge_id=knowledge_document_id,
+    )
+    refreshed_case = get_case(vault, case["id"])
+    case = {"id": case["id"], **refreshed_case}
     session = create_session(
         vault,
         {
+            "id": session_id,
             "learning_case_id": case["id"],
             "project_source_id": project_source_id,
+            "knowledge_document_id": knowledge_document["id"],
             "status": "active",
             "current_stage": "initial_probe",
             "current_step": feature.get("flow_summary"),
             "claude_sessions": claude_sessions,
         },
     )
-    return {"project": project, "feature": feature, "case": case, "session": session}
+    return {
+        "project": project,
+        "feature": feature,
+        "case": case,
+        "session": session,
+        "knowledge_document": knowledge_document,
+    }
+
+
+def _knowledge_subject(project: dict[str, Any], explicit: str | None) -> str:
+    value = explicit or project.get("knowledge_subject") or project.get("display_name")
+    if not isinstance(value, str) or not value.strip():
+        value = Path(str(project["path"])).name
+    subject = unicodedata.normalize("NFKC", value).strip()
+    if not subject:
+        raise DevMindError("Project Source does not provide a usable Knowledge subject")
+    return subject
+
+
+def _category_segment(value: str) -> str:
+    segment = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "-", value)
+    segment = re.sub(r"\s+", " ", segment).strip("-. ")
+    if not segment or segment in {".", ".."}:
+        raise DevMindError("Knowledge subject does not produce a usable category directory")
+    return segment[:80]
 
 
 def complete_learning_case(
@@ -93,6 +161,7 @@ def complete_learning_case(
     if not coverage:
         raise DevMindError("Learning coverage must be recorded before Case completion")
     coverage_knowledge_ids: list[str] = []
+    session_knowledge_id = session.get("knowledge_document_id")
     for item in coverage:
         concept = str(item.get("concept") or "<unknown>")
         knowledge_id = item.get("knowledge_id")
@@ -101,7 +170,26 @@ def complete_learning_case(
         knowledge = get_knowledge(vault, knowledge_id)
         if session["learning_case_id"] not in knowledge["metadata"].get("learned_from", []):
             raise DevMindError(f"Knowledge {knowledge_id} is not linked to this Learning Case")
-        if not _section_content(knowledge["body"], "Core Knowledge"):
+        if session_knowledge_id and knowledge_id != session_knowledge_id:
+            raise DevMindError(
+                f"Coverage concept {concept!r} must use the Session Knowledge document "
+                f"{session_knowledge_id}"
+            )
+        if knowledge["metadata"].get("document_kind") == "learning_topic":
+            outline = get_knowledge_outline(vault, knowledge_id)["outline"]
+            if not any(item["level"] >= 2 for item in outline) or not re.search(
+                r"(?m)^(?!#)\S", knowledge["body"]
+            ):
+                raise DevMindError(f"Knowledge {knowledge_id} has no hierarchical learning content")
+            heading_path = item.get("heading_path")
+            outline_paths = {
+                tuple(entry["path"][1:]) for entry in outline if entry.get("level", 0) >= 2
+            }
+            if not isinstance(heading_path, list) or tuple(heading_path) not in outline_paths:
+                raise DevMindError(
+                    f"Coverage concept {concept!r} has no valid semantic heading path"
+                )
+        elif not _section_content(knowledge["body"], "Core Knowledge"):
             raise DevMindError(f"Knowledge {knowledge_id} has no recorded Core Knowledge")
         coverage_knowledge_ids.append(knowledge_id)
         if item.get("stage") not in {"explained", "practiced", "verified"}:

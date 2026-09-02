@@ -125,7 +125,33 @@ def _parse_list(
             continue
         if ":" in raw_value and not _is_quoted(raw_value):
             key, value = raw_value.split(":", 1)
-            item: dict[str, Any] = {key.strip(): _parse_scalar(value.strip(), source, line_no)}
+            key = key.strip()
+            value = value.strip()
+            item: dict[str, Any] = {}
+            if value:
+                item[key] = _parse_scalar(value, source, line_no)
+            elif index >= len(lines) or lines[index][0] <= current_indent:
+                item[key] = None
+            else:
+                child_indent, child_content, _ = lines[index]
+                if child_content.startswith("- "):
+                    item[key], index = _parse_list(
+                        lines, index, child_indent, source
+                    )
+                else:
+                    item[key], index = _parse_mapping(
+                        lines, index, child_indent, source
+                    )
+            if index < len(lines) and lines[index][0] > current_indent:
+                continuation, index = _parse_mapping(
+                    lines, index, lines[index][0], source
+                )
+                duplicate = set(item).intersection(continuation)
+                if duplicate:
+                    raise FrontmatterError(
+                        f"{source}:{line_no}: duplicate key {sorted(duplicate)[0]!r}"
+                    )
+                item.update(continuation)
             result.append(item)
         else:
             result.append(_parse_scalar(raw_value, source, line_no))

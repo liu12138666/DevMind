@@ -34,6 +34,7 @@ def resolve_project(cwd: str | Path, vault: str | Path | None = None) -> dict[st
             "schema": PROJECT_SOURCE_SCHEMA,
             "type": "git",
             "path": str(root),
+            "display_name": root.name,
             "remote": remote,
             "fingerprint": remote or f"git-path:{_path_fingerprint(root)}",
             "current_commit": commit,
@@ -46,6 +47,7 @@ def resolve_project(cwd: str | Path, vault: str | Path | None = None) -> dict[st
             "schema": PROJECT_SOURCE_SCHEMA,
             "type": "directory",
             "path": str(current),
+            "display_name": current.name,
             "remote": None,
             "fingerprint": f"path:{_path_fingerprint(current)}",
             "current_commit": None,
@@ -272,3 +274,7 @@ def _validate_source_input(source: dict[str, Any]) -> None:
         raise DevMindError("Project Source path must be absolute")
     if not isinstance(source.get("fingerprint"), str):
         raise DevMindError("Project Source fingerprint is required")
+    for field in ("display_name", "knowledge_subject"):
+        value = source.get(field)
+        if value is not None and (not isinstance(value, str) or not value.strip()):
+            raise DevMindError(f"Project Source {field} must be a non-empty string")

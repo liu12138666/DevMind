@@ -17,16 +17,21 @@ python3 scripts/devmind.py project register --json FILE
 python3 scripts/devmind.py session create --json FILE
 python3 scripts/devmind.py session update ID --json FILE
 python3 scripts/devmind.py session active --cwd PATH
-python3 scripts/devmind.py id new kn|ev|lc|ls|ps
+python3 scripts/devmind.py id new kn|ev|lc|ls|ps|tb
 python3 scripts/devmind.py registry upsert TYPE FILE
 python3 scripts/devmind.py registry rebuild all
 python3 scripts/devmind.py project analyze ID
 python3 scripts/devmind.py project rebuild-registry
-python3 scripts/devmind.py learning start --project-source-id ID --feature-id ID
+python3 scripts/devmind.py learning start --project-source-id ID --feature-id ID --knowledge-title "中文主题" --knowledge-subject "项目主体"
+python3 scripts/devmind.py learning checkpoint ID --json FILE
+python3 scripts/devmind.py learning question-check ID --json FILE
+python3 scripts/devmind.py learning assess ID --json FILE
+python3 scripts/devmind.py learning migrate-knowledge ID --json FILE
 python3 scripts/devmind.py case create --json FILE
 python3 scripts/devmind.py evidence record --json FILE
 python3 scripts/devmind.py knowledge consolidate --json FILE
 python3 scripts/devmind.py knowledge query [TEXT]
+python3 scripts/devmind.py knowledge outline ID
 python3 scripts/devmind.py schema validate --strict
 python3 scripts/devmind.py hook session-start
 python3 scripts/devmind.py hook session-end
@@ -43,6 +48,15 @@ python3 scripts/devmind.py hook session-end
 4. update registry
 
 如果 registry 更新失败，不得丢失 canonical Markdown；registry 可重建。
+
+`learning checkpoint` 是 Agent 的组合命令，按顺序写入一个语义 Knowledge 章节、
+coverage 和源码接触信息，减少遗漏多个独立命令的概率。它不宣称跨多个文件具备数据库
+事务语义；调用失败时 Agent 必须检查错误、修正完整载荷并重试。
+
+Knowledge 正文以稳定 teaching block 写入。checkpoint 必须提供完整 `teaching_markdown`、
+知识结论 `preview_summary` 和 `expected_revision`；更新既有 block 还必须提供
+`block_id` 与 `expected_content_hash`。Core 原子更新正文 block 和受控快速预览，拒绝
+陈旧 revision、内容 hash 冲突以及对用户手工修改的静默覆盖。
 
 ## 4. Config
 

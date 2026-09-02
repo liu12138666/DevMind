@@ -14,6 +14,7 @@ from devmind_core.assets import (
     get_knowledge,
     record_evidence,
     update_case,
+    upsert_knowledge_section,
 )
 from devmind_core.config import CONFIG_DIR_ENV, set_vault
 from devmind_core.errors import DevMindError
@@ -104,6 +105,7 @@ class V1EndToEndTests(unittest.TestCase):
         )
         case_one = learning_one["case"]["id"]
         session_one = learning_one["session"]["id"]
+        session_knowledge_one = learning_one["knowledge_document"]["id"]
 
         prerequisite = consolidate_knowledge(
             self.vault,
@@ -279,19 +281,27 @@ class V1EndToEndTests(unittest.TestCase):
             transcript_path="/tmp/day-two.jsonl",
         )
         self.assertEqual(2, len(get_session(self.vault, session_one)["claude_sessions"]))
+        upsert_knowledge_section(
+            self.vault,
+            session_knowledge_one,
+            learning_session_id=session_one,
+            heading_path=["订单写入流程", "数据库事务"],
+            content="订单服务使用数据库事务把相关写入约束在同一个原子边界内。",
+        )
         record_coverage(
             self.vault,
             session_one,
             {
                 "concept": "Database Transaction",
-                "knowledge_id": knowledge_id,
+                "knowledge_id": session_knowledge_one,
                 "stage": "practiced",
+                "heading_path": ["订单写入流程", "数据库事务"],
                 "taught_summary": "事务为相关写入定义原子边界，失败时避免暴露部分结果。",
                 "source_refs": [{"relative_path": "server/services/order-service.ts"}],
                 "assessment": {
                     "result": "correct",
                     "basis": "用户完成了边界实践并独立重建了功能链路。",
-                    "evidence_ids": [practice, reconstruction_evidence],
+                    "evidence_ids": [],
                 },
             },
         )
@@ -336,7 +346,7 @@ class V1EndToEndTests(unittest.TestCase):
         for registry_name in ("knowledge", "case", "evidence"):
             (self.vault / f".devmind/{registry_name}-registry.json").unlink()
         rebuilt = rebuild_all(self.vault)
-        self.assertEqual(2, len(rebuilt["knowledge"]["items"]))
+        self.assertEqual(4, len(rebuilt["knowledge"]["items"]))
         self.assertEqual(2, len(rebuilt["case"]["items"]))
         self.assertEqual(7, len(rebuilt["evidence"]["items"]))
         self.assertEqual("mastered", get_knowledge(self.vault, knowledge_id)["metadata"]["state"])
@@ -353,7 +363,7 @@ class V1EndToEndTests(unittest.TestCase):
         report = validate_vault(self.vault)
         self.assertTrue(report["valid"], report["errors"])
         self.assertEqual(
-            {"knowledge": 2, "cases": 2, "evidence": 7, "projects": 2},
+            {"knowledge": 4, "cases": 2, "evidence": 7, "projects": 2},
             {key: report["counts"][key] for key in ("knowledge", "cases", "evidence", "projects")},
         )
 

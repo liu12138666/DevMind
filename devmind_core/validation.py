@@ -17,9 +17,12 @@ from .assets import (
     EVIDENCE_TYPES,
     KNOWLEDGE_SCHEMA,
     KNOWLEDGE_STATES,
+    KNOWLEDGE_DOCUMENT_KINDS,
+    _validate_managed_regions,
 )
 from .errors import DevMindError
 from .frontmatter import read_frontmatter
+from .markdown import read_markdown
 from .learning_state import ASSESSMENT_RESULTS, CONCEPT_STAGES, SOURCE_EXPOSURE_LEVELS
 from .project import get_project, list_projects
 from .registry import build_registry
@@ -62,6 +65,33 @@ def validate_vault(vault: str | Path) -> dict[str, Any]:
             errors.append(f"{knowledge_id}: invalid state {item.get('state')!r}")
         if item.get("confidence") not in CONFIDENCES:
             errors.append(f"{knowledge_id}: invalid confidence {item.get('confidence')!r}")
+        document_kind = item.get("document_kind", "concept")
+        if document_kind not in KNOWLEDGE_DOCUMENT_KINDS:
+            errors.append(f"{knowledge_id}: invalid document_kind {document_kind!r}")
+        if document_kind == "learning_topic":
+            session_ids = item.get("learning_session_ids")
+            if not isinstance(session_ids, list) or not session_ids:
+                errors.append(f"{knowledge_id}: learning-topic document requires Learning Sessions")
+            if not isinstance(item.get("concept_progress", []), list):
+                errors.append(f"{knowledge_id}: concept_progress must be a list")
+            content_revision = item.get("content_revision")
+            learning_blocks = item.get("learning_blocks")
+            if content_revision is None and learning_blocks is None:
+                warnings.append(
+                    f"{knowledge_id}: legacy learning-topic document has no block model"
+                )
+            elif not isinstance(content_revision, int) or content_revision < 0:
+                errors.append(f"{knowledge_id}: invalid content_revision")
+            elif not isinstance(learning_blocks, list):
+                errors.append(f"{knowledge_id}: learning_blocks must be a list")
+            else:
+                try:
+                    _, body = read_markdown(
+                        root / registries["knowledge"]["items"][knowledge_id]["path"]
+                    )
+                    _validate_managed_regions(body, item, learning_blocks)
+                except DevMindError as exc:
+                    errors.append(f"{knowledge_id}: {exc}")
         for case_id in item.get("learned_from") or []:
             if case_id not in registries["case"]["items"]:
                 errors.append(f"{knowledge_id}: missing learned_from Case {case_id}")
@@ -184,6 +214,26 @@ def validate_vault(vault: str | Path) -> dict[str, Any]:
             case_item = metadata.get(str(session.get("learning_case_id")), {})
             if case_item and case_item.get("project_source_id") != session.get("project_source_id"):
                 errors.append(f"{session_id}: Project Source does not match its Learning Case")
+            session_knowledge_id = session.get("knowledge_document_id")
+            if session_knowledge_id:
+                if session_knowledge_id not in registries["knowledge"]["items"]:
+                    errors.append(
+                        f"{session_id}: missing Knowledge document {session_knowledge_id}"
+                    )
+                else:
+                    document = metadata.get(session_knowledge_id, {})
+                    if document.get("document_kind") != "learning_topic":
+                        errors.append(
+                            f"{session_id}: Knowledge document {session_knowledge_id} is not learning_topic"
+                        )
+                    if session_id not in (document.get("learning_session_ids") or []):
+                        errors.append(
+                            f"{session_id}: Knowledge document does not link back to the Session"
+                        )
+                    if case_item and session_knowledge_id not in (case_item.get("knowledge_ids") or []):
+                        errors.append(
+                            f"{session_id}: Case does not link its Session Knowledge document"
+                        )
             coverage = session.get("coverage_ledger") or []
             for index, concept in enumerate(coverage):
                 prefix = f"{session_id}: coverage[{index}]"
@@ -197,6 +247,27 @@ def validate_vault(vault: str | Path) -> dict[str, Any]:
                     errors.append(f"{prefix} references missing Knowledge {knowledge_id}")
                 if knowledge_id and case_item and knowledge_id not in (case_item.get("knowledge_ids") or []):
                     errors.append(f"{prefix} Knowledge {knowledge_id} is not linked from its Case")
+                if session_knowledge_id and knowledge_id != session_knowledge_id:
+                    errors.append(
+                        f"{prefix} must reference Session Knowledge {session_knowledge_id}"
+                    )
+                if session_knowledge_id and (
+                    not isinstance(concept.get("heading_path"), list)
+                    or not concept.get("heading_path")
+                ):
+                    errors.append(f"{prefix} requires a semantic heading_path")
+                block_ids = concept.get("block_ids") or []
+                if not isinstance(block_ids, list):
+                    errors.append(f"{prefix} block_ids must be a list")
+                elif knowledge_id in metadata:
+                    known_blocks = {
+                        block.get("id")
+                        for block in (metadata[knowledge_id].get("learning_blocks") or [])
+                        if isinstance(block, dict)
+                    }
+                    for block_id in block_ids:
+                        if block_id not in known_blocks:
+                            errors.append(f"{prefix} references missing teaching block {block_id}")
                 assessment = concept.get("assessment")
                 if assessment is not None:
                     if not isinstance(assessment, dict) or assessment.get("result") not in ASSESSMENT_RESULTS:

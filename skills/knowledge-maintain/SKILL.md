@@ -11,7 +11,9 @@ description: 在保留稳定 ID 和用户控制分类法的前提下，维护 De
 
 Use the core query/consolidation/structure commands in `${CLAUDE_PLUGIN_ROOT}/references/core-cli.md`; registries are rebuildable derivatives and are never canonical editing targets.
 
-Before creating a Knowledge Node: read/sync `knowledge-structure.md`, search registry, check exact name/aliases, then semantic equivalence in context. Reuse/extend when equivalent.
+Before starting a topic Knowledge document: read/sync `knowledge-structure.md`, search registry, check exact name/aliases, then semantic equivalence in context. Reuse/extend when equivalent. During an active Session, never create a per-concept file: inspect `knowledge outline` and upsert the concept under the existing semantic Chinese parent through `learning checkpoint`.
+
+Treat `快速预览` and `<!-- devmind:* -->` regions as Core-managed. Content outside managed markers is user-owned and must be preserved. If a tracked block or managed preview hash changed outside DevMind, fail closed and merge the user's edit before retrying; never overwrite it with a stale revision.
 
 Directory = human navigation; graph relations = semantics. Moving a file must not change its stable ID.
 

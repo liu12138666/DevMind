@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.4.0
+
+- 新 Learning Session 自动创建或绑定一个中文主题 Knowledge 文档；全部覆盖项写入同一文档，后续同主题学习可显式复用。
+- Knowledge 文件名改为可读中文语义名称，正文通过 H2–H4 实际知识标题持续合并，禁止按交互轮次或问答记录组织；`concept_progress` 同步保存每个概念的教学与掌握情况。
+- 新增 `learning checkpoint` 组合命令，一次更新知识章节、覆盖进度与源码接触，Skill 对失败命令强制修正载荷并重试。
+- `learning assess` 缺少 `kind` 时返回完整字段提示，并默认创建、关联不可变 Evidence；正式问题仍受已教学前置门槛约束。
+- 修复 `source_cases`、`learning_case_ids`、`learned_from` 输入不一致，统一存储为 `learned_from`；无 Evidence 的教学内容默认保持 `unknown`。
+- 新增旧版多 Knowledge 节点 Session 的显式迁移命令，迁移后保留旧文件，避免破坏已有 Vault。
+- 完成后台无感写入可行性分析；当前保持静默同步写入，未实现异步 Hook、队列或后台 Agent。
+- Knowledge 正文改为稳定 teaching block：完整保存用户可见教学内容，快速预览只汇总知识结论；新增 revision、block hash 和隐藏边界，防止短摘要、陈旧写入或手工编辑被静默覆盖。
+- 正式问题改为自包含契约，强制声明条件变化、边界分析、调试、修改影响、近场迁移或比较；依赖代码时必须已有会话内可见上下文，源码导航只用于用户明确选择的实践。
+- 项目学习目录默认使用 `knowledge/engineering/<项目主体>/`，支持 `--knowledge-subject` 保存 `GitLab` 等稳定主体名称，不再生成 `project-learning`。
+
 ## 1.3.0
 
 - 新增增量学习覆盖记录，分别保存 AI 实际讲解的知识、教学阶段、用户掌握判断和依据；Learning Case 完成时自动汇总。

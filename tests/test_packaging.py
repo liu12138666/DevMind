@@ -22,6 +22,7 @@ class PackagingTests(unittest.TestCase):
                 "scripts/devmind.py",
                 "scripts/install-user.sh",
                 "devmind_core/cli.py",
+                "docs/12-background-knowledge-writing-analysis.md",
                 "references/core-cli.md",
                 "references/interaction-style.md",
                 "skills/setup/SKILL.md",

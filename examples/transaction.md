@@ -1,5 +1,6 @@
 ---
 schema: devmind.knowledge.v1
+document_kind: concept
 id: kn_demo_transaction
 name: 数据库事务
 aliases: [Database Transaction, Transaction]

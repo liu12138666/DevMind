@@ -42,7 +42,8 @@ class SkillContractTests(unittest.TestCase):
 
     def test_setup_and_consolidation_route_mutations_through_core(self) -> None:
         self.assertIn("schema validate --strict", self.skill("setup"))
-        self.assertIn("knowledge consolidate", self.skill("consolidate"))
+        self.assertIn("learning checkpoint", self.skill("consolidate"))
+        self.assertIn("legacy standalone concept nodes", self.skill("consolidate"))
         self.assertIn("mental_model_verified", self.skill("consolidate"))
 
     def test_system_plan_depth_prerequisite_and_recall_contracts(self) -> None:
@@ -125,12 +126,7 @@ class SkillContractTests(unittest.TestCase):
         policy = (ROOT / "references/interaction-style.md").read_text(encoding="utf-8")
         guide = self.skill("learning-guide")
         resume = self.skill("resume")
-        for command in (
-            "learning coverage",
-            "learning source-exposure",
-            "learning question-check",
-            "learning assess",
-        ):
+        for command in ("learning checkpoint", "learning question-check", "learning assess"):
             self.assertIn(command, policy)
         self.assertIn("introduced → explained → practiced → verified", policy)
         self.assertIn("答错不得形成负向 Evidence", policy)
@@ -140,6 +136,57 @@ class SkillContractTests(unittest.TestCase):
         self.assertIn("claim-by-claim source checks", guide)
         self.assertIn("learning resume-context", resume)
         self.assertIn("raw transcript is provenance, not canonical state", resume)
+
+    def test_one_session_one_semantic_knowledge_document_contract(self) -> None:
+        policy = (ROOT / "references/interaction-style.md").read_text(encoding="utf-8")
+        learn = self.skill("learn")
+        guide = self.skill("learning-guide")
+        consolidate = self.skill("consolidate")
+        schema = (ROOT / "schemas/knowledge-node.md").read_text(encoding="utf-8")
+        self.assertIn("只更新一个主题 Knowledge 文件", policy)
+        self.assertIn("不要为每个知识点新建文件", policy)
+        self.assertIn("--knowledge-title", learn)
+        self.assertIn("exactly one Knowledge file", learn)
+        self.assertIn("semantic Chinese heading path", guide)
+        self.assertIn("Do not create a new Knowledge file for each concept", guide)
+        self.assertIn("Do not create one file per concept", consolidate)
+        self.assertIn("document_kind: learning_topic", schema)
+        for forbidden in ("第一次交互", "用户问题", "AI 回答", "知识点 1", "Section 1"):
+            self.assertIn(forbidden, policy)
+
+    def test_complete_teaching_blocks_self_contained_questions_and_subject_routing(self) -> None:
+        policy = (ROOT / "references/interaction-style.md").read_text(encoding="utf-8")
+        guide = self.skill("learning-guide")
+        learn = self.skill("learn")
+        for token in (
+            "teaching_markdown",
+            "preview_summary",
+            "block_id",
+            "expected_content_hash",
+            "expected_revision",
+        ):
+            self.assertIn(token, guide)
+        self.assertIn("不得重新压缩为简写笔记", policy)
+        self.assertIn("不得要求用户自行打开某个文件", policy)
+        self.assertIn("条件变化、边界分析、调试推理、修改影响、近场迁移或方案比较", policy)
+        self.assertIn("不创建独立“源码索引”章节", policy)
+        self.assertIn("--knowledge-subject", learn)
+        self.assertIn("knowledge/engineering/<项目主体>/", learn)
+
+    def test_required_core_errors_are_retried_instead_of_abandoned(self) -> None:
+        learn = self.skill("learn")
+        guide = self.skill("learning-guide")
+        self.assertIn("correct the payload, and retry", learn)
+        self.assertIn("repair the payload", guide)
+        self.assertIn("never report a successful record after an error", guide)
+
+    def test_background_writing_is_analysis_only(self) -> None:
+        analysis = (ROOT / "docs/12-background-knowledge-writing-analysis.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("当前版本不实现异步 Agent、队列或", analysis)
+        self.assertIn("持久化事件队列 + 单写者", analysis)
+        self.assertIn("不推荐作为规范写入器", analysis)
 
 
 if __name__ == "__main__":
