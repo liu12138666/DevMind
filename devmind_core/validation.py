@@ -215,25 +215,26 @@ def validate_vault(vault: str | Path) -> dict[str, Any]:
             if case_item and case_item.get("project_source_id") != session.get("project_source_id"):
                 errors.append(f"{session_id}: Project Source does not match its Learning Case")
             session_knowledge_id = session.get("knowledge_document_id")
-            if session_knowledge_id:
-                if session_knowledge_id not in registries["knowledge"]["items"]:
+            session_knowledge_ids = session.get("knowledge_document_ids") or ([] if not session_knowledge_id else [session_knowledge_id])
+            if session_knowledge_id and session_knowledge_id not in session_knowledge_ids:
+                errors.append(f"{session_id}: knowledge_document_ids omits the primary Knowledge document")
+            for attached_id in session_knowledge_ids:
+                if attached_id not in registries["knowledge"]["items"]:
+                    errors.append(f"{session_id}: missing Knowledge document {attached_id}")
+                    continue
+                document = metadata.get(attached_id, {})
+                if document.get("document_kind") != "learning_topic":
                     errors.append(
-                        f"{session_id}: missing Knowledge document {session_knowledge_id}"
+                        f"{session_id}: Knowledge document {attached_id} is not learning_topic"
                     )
-                else:
-                    document = metadata.get(session_knowledge_id, {})
-                    if document.get("document_kind") != "learning_topic":
-                        errors.append(
-                            f"{session_id}: Knowledge document {session_knowledge_id} is not learning_topic"
-                        )
-                    if session_id not in (document.get("learning_session_ids") or []):
-                        errors.append(
-                            f"{session_id}: Knowledge document does not link back to the Session"
-                        )
-                    if case_item and session_knowledge_id not in (case_item.get("knowledge_ids") or []):
-                        errors.append(
-                            f"{session_id}: Case does not link its Session Knowledge document"
-                        )
+                if session_id not in (document.get("learning_session_ids") or []):
+                    errors.append(
+                        f"{session_id}: Knowledge document {attached_id} does not link back to the Session"
+                    )
+                if case_item and attached_id not in (case_item.get("knowledge_ids") or []):
+                    errors.append(
+                        f"{session_id}: Case does not link its Session Knowledge document {attached_id}"
+                    )
             coverage = session.get("coverage_ledger") or []
             for index, concept in enumerate(coverage):
                 prefix = f"{session_id}: coverage[{index}]"
@@ -247,15 +248,18 @@ def validate_vault(vault: str | Path) -> dict[str, Any]:
                     errors.append(f"{prefix} references missing Knowledge {knowledge_id}")
                 if knowledge_id and case_item and knowledge_id not in (case_item.get("knowledge_ids") or []):
                     errors.append(f"{prefix} Knowledge {knowledge_id} is not linked from its Case")
-                if session_knowledge_id and knowledge_id != session_knowledge_id:
+                if session_knowledge_ids and knowledge_id not in session_knowledge_ids:
                     errors.append(
-                        f"{prefix} must reference Session Knowledge {session_knowledge_id}"
+                        f"{prefix} references Knowledge {knowledge_id}, which is not attached to the Session"
                     )
-                if session_knowledge_id and (
+                if knowledge_id and session_knowledge_ids and knowledge_id in session_knowledge_ids and (
                     not isinstance(concept.get("heading_path"), list)
                     or not concept.get("heading_path")
                 ):
                     errors.append(f"{prefix} requires a semantic heading_path")
+                visible_teaching_verified = concept.get("visible_teaching_verified", False)
+                if not isinstance(visible_teaching_verified, bool):
+                    errors.append(f"{prefix} visible_teaching_verified must be a boolean")
                 block_ids = concept.get("block_ids") or []
                 if not isinstance(block_ids, list):
                     errors.append(f"{prefix} block_ids must be a list")

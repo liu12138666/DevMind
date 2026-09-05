@@ -5,8 +5,9 @@
 “前台回答 + 后台整理 Knowledge”在 Claude Code 能力层面可行，但当前 DevMind 架构
 不适合让后台 Agent 直接并发修改规范 Markdown。当前版本不实现异步 Agent、队列或
 后台 Hook 写入，只采用一次静默的同步 `learning checkpoint`：用户看到正常讲解，
-Agent 在同一轮内部把完整用户可见教学内容写入稳定 block，并从独立知识结论更新快速
-预览，不播报日常保存状态。文档 revision 和 block hash 负责同步冲突保护。
+Agent 在同一轮内部把**已经展示给用户的教学内容**写入稳定 block，并从独立知识结论更新快速
+预览，不播报日常保存状态。Knowledge 可以同时提供完整知识点记录和快速预览，但不得出现
+“Agent 没讲、Knowledge 才补充”的隐藏教学内容。文档 revision 和 block hash 负责同步冲突保护。
 
 若未来确实需要让用户先看到回复、写入随后完成，推荐引入“持久化事件队列 + 单写者
 Worker”，而不是直接启动一个后台子 Agent 写文件。
@@ -60,14 +61,16 @@ transcript 后自主修改 Markdown，也不应同时承担语义推理、并发
 ### 对话上下文
 
 前台提交的事件必须自包含，至少包括：`session_id`、`knowledge_document_id`、单调递增
-`sequence`、概念、候选 `heading_path`、完整 `teaching_markdown`、`preview_summary`、
-来源位置、源码接触层级和用户
-回答归因。Worker 不依赖稍后可能已经不可访问的聊天上下文。
+`sequence`、概念、候选 `heading_path`、完整 `teaching_markdown`、与其完全一致的
+`visible_teaching_markdown`、`preview_summary`、来源位置、源码接触层级和用户回答归因。
+`teaching_markdown` 是用户本轮实际看到的内容，不是后台另写的一份详解；Worker 不依赖
+稍后可能已经不可访问的聊天上下文。
 
-### 单一文档绑定
+### 主文档与路由绑定
 
-`Learning Session.knowledge_document_id` 是路由键。一个 Session 的所有事件只能进入
-这个文档；明确继续已有主题时，新 Session 可绑定同一个文档。
+`Learning Session.knowledge_document_id` 是主路由键，`knowledge_document_ids` 保存已挂接目标。
+零散理解缺口路由到主文档的“相关知识补充”；系统性新主题先查找并复用，或创建同级
+`learning_topic` 后挂接当前 Session。明确继续已有主题时，新 Session 可绑定同一个文档。
 
 ### 并发写入
 
@@ -99,6 +102,8 @@ Knowledge、coverage、Evidence 的引用完整。
 ## 7. 当前推荐实施顺序
 
 1. 先稳定本次已经实现的单文档模型、组合检查点、评估自动 Evidence 和严格错误重试。
+2. 首次低分辨率功能地图和“Git 仓库核心管理”等基础教学也必须立即 checkpoint，不能只记录后续深入实现。
+3. 同一 teaching block 内的 Markdown 标题视为内容，插入后续 block 时不得把它们当作文档标题。
 2. 收集同步检查点的实际耗时；如果写入通常很快，保持该简单方案。
 3. 只有确认延迟明显影响用户体验后，再实现本地 durable queue 与单写者 Worker。
 4. 首个异步版本先让前台 Agent完成语义提取、Worker 只做确定性合并；不要一开始就在

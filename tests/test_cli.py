@@ -136,6 +136,10 @@ class CliTests(unittest.TestCase):
                     "服务层接收路由传入的数据，并调用持久化逻辑保存条目。它隔离了 HTTP "
                     "入口与具体数据写入，使路由不必承担业务编排职责。"
                 ),
+                "visible_teaching_markdown": (
+                    "服务层接收路由传入的数据，并调用持久化逻辑保存条目。它隔离了 HTTP "
+                    "入口与具体数据写入，使路由不必承担业务编排职责。"
+                ),
                 "preview_summary": "服务层隔离 HTTP 入口与持久化操作并承担业务编排。",
                 "expected_revision": 0,
                 "stage": "explained",

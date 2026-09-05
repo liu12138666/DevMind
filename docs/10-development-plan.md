@@ -70,7 +70,7 @@
 - 中文语义标题层级与会话内增量合并
 - knowledge query
 
-验收：每个 Session 只有一个 Knowledge 写入目标；第二个项目能复用已有主题文档和状态。
+验收：每个 Session 有一个主 Knowledge 写入目标，并能将系统性独立主题显式挂接为同级文档；第二个项目能复用已有主题文档和状态。
 
 ## Milestone 8 — Hardening
 
