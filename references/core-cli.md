@@ -49,12 +49,11 @@ devmind learning start --project-source-id ps_ID --feature-id feature_ID \
   [--claude-session-id ID] [--transcript-path PATH]
 ```
 
-`learning start` creates one primary `learning_topic` Knowledge document under
+`learning start` creates one `learning_topic` Knowledge document under
 `knowledge/engineering/<knowledge-subject>/` and stores its ID in the Session.
 The title must be a meaningful Chinese topic. To continue an
-existing topic, inspect it first and pass `--knowledge-document-id kn_ID`.
-Later checkpoints may route a small gap to the primary document’s `相关知识补充`,
-or attach/reuse a peer `learning_topic` for a systematic independent topic.
+existing topic, inspect it first and pass `--knowledge-document-id kn_ID`;
+every concept in the Session will then update that same document.
 
 Never start `documented_unverified` without first locating implementation
 evidence and writing a validated index.
@@ -85,11 +84,9 @@ Checkpoint payload:
 
 ```json
 {
-  "knowledge_target": {"kind": "session_topic"},
   "heading_path": ["流水线创建流程", "配置解析", "YAML 校验"],
   "concept": "YAML 配置校验",
-  "teaching_markdown": "GitLab 在创建 Pipeline 前解析并校验配置。这里必须与本轮已经展示给用户的教学内容完全一致；它不是 Agent 没有展示的后台详解。",
-  "visible_teaching_markdown": "GitLab 在创建 Pipeline 前解析并校验配置。这里必须与本轮已经展示给用户的教学内容完全一致；它不是 Agent 没有展示的后台详解。",
+  "teaching_markdown": "GitLab 在创建 Pipeline 前解析并校验配置。这里保存用户实际看到的完整讲解、流程、例子、边界和必要代码，而不是缩写摘要。",
   "preview_summary": "GitLab 在创建 Pipeline 前校验配置，语法或结构错误会阻止创建。",
   "expected_revision": 0,
   "stage": "explained",
@@ -109,21 +106,9 @@ Checkpoint payload:
 ```
 
 `heading_path` contains one to three meaningful Chinese headings mapped to H2–H4.
-
-`knowledge_target` 决定本次教学写入哪里：
-
-- `{"kind":"session_topic"}`（默认）：写入当前 Session 的主主题文档。
-- `{"kind":"related_gap"}`：仍写入主主题文档，但 Core 会自动在 `相关知识补充` H2 下建立本知识点的 H3，不把零散补充混入主流程。
-- `{"kind":"independent_topic","name":"虚拟机与裸金属","category":"engineering","aliases":["虚拟化与裸金属"]}`：表示用户要系统性学习新的知识大类。Core 先按名称/别名查找并复用已有 `learning_topic`，找不到才创建同级文档；也可以直接传已确认的 `knowledge_id`。
-
-独立主题的 `expected_revision` 以该目标文档为准；调用后使用返回结果或 `knowledge outline` 获取下一次写入所需的 revision。每个目标文档都会挂接到当前 Session 和 Learning Case，`knowledge_document_id` 仍表示主主题，`knowledge_document_ids` 保存本 Session 已挂接的全部主题文档。
 The Core appends a stable teaching block under that path and rebuilds the managed
 `快速预览` bullets from `preview_summary`. `teaching_markdown` is the complete
-user-visible learning content; it must not be reduced to a recap or expanded with
-content that the user did not see. The Agent must copy the exact already-emitted teaching
-body into required `visible_teaching_markdown`; the Core rejects a missing field or any mismatch.
-A heading or numbered section must never be emitted before a Shell/Core call unless its complete
-explanation has already been shown. Updating an
+user-visible learning content; it must not be reduced to a recap. Updating an
 existing block additionally requires `block_id` and `expected_content_hash` from
 the previous result. `expected_revision` rejects stale document writes. The Core records
 `introduced → explained → practiced → verified` separately from Knowledge
@@ -158,11 +143,8 @@ Formal question-check payload:
 `context_mode` must be `no_code|inline_excerpt|inline_pseudocode|prior_display|navigation_practice`.
 Source-dependent questions must include visible context or refer to a previously displayed excerpt.
 `navigation_practice` additionally requires `user_opted_in: true` and is limited to application/transfer.
-`question-check` also blocks formal questions unless every listed concept has both the
-required stage and at least one teaching block created by `learning checkpoint`. A bare
-`explained` coverage entry is insufficient, and `concepts` must enumerate each independently
-required mechanism rather than hiding missing child concepts behind a broad parent label.
-Pretests/exploration explicitly disallow negative Evidence. `assess` requires
+`question-check` also blocks formal questions whose prerequisites were not taught;
+pretests/exploration explicitly disallow negative Evidence. `assess` requires
 claim-by-claim judgments and real project source references for a `partial` or
 `correct` result. It creates and attaches immutable Evidence by default.
 
@@ -216,7 +198,7 @@ mixed authorship is rejected. A payload must include exact Case/Project/
 Knowledge IDs, interaction `type`, qualitative `signal`, minimal source,
 `user_demonstration`, `agent_assessment`, and `verification`.
 
-New Sessions use one primary topic document and update it through `learning checkpoint`. A checkpoint may route a small gap to `相关知识补充`, or attach/reuse a peer `learning_topic` for a systematic independent topic.
+New Sessions use one topic document and update it through `learning checkpoint`.
 `knowledge consolidate` remains compatible with legacy standalone concept nodes.
 Its input accepts `learning_case_ids`, `source_cases`, or `learned_from`; all map
 to the stored canonical `learned_from` field, and conflicting aliases are rejected.

@@ -408,7 +408,7 @@ def create_or_attach_session_knowledge(
     aliases: list[str] | None = None,
     knowledge_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create or reuse a topic document attached to a Learning Session."""
+    """Create or reuse the single topic document assigned to a Learning Session."""
 
     root = absolute_path(vault)
     _validate_prefixed_id(learning_session_id, "ls_", "learning_session_id")
@@ -676,7 +676,6 @@ def update_knowledge_concept_progress(
         "stage": coverage.get("stage"),
         "taught_summary": coverage.get("taught_summary"),
         "preview_summary": coverage.get("preview_summary"),
-        "visible_teaching_verified": coverage.get("visible_teaching_verified") is True,
         "source_refs": list(coverage.get("source_refs") or []),
         "assessment": coverage.get("assessment"),
         "updated_at": coverage.get("updated_at") or utc_now(),
@@ -1130,9 +1129,8 @@ def _validate_managed_regions(
     body_identifiers = re.findall(
         r'^<!-- devmind:block:start id="([^"]+)" -->$', body, flags=re.MULTILINE
     )
-    block_ranges = _managed_block_line_ranges(body)
-    if len(block_ranges) != len(body_identifiers):
-        raise DevMindError("Knowledge document has unmatched or nested teaching block markers")
+    if body.count(BLOCK_END) != len(body_identifiers):
+        raise DevMindError("Knowledge document has unmatched teaching block markers")
     untracked = set(body_identifiers) - set(identifiers)
     if untracked:
         raise DevMindError(
@@ -1172,42 +1170,10 @@ def _render_learning_block(block_id: str, content: str) -> str:
     )
 
 
-def _managed_block_line_ranges(body: str) -> list[tuple[int, int]]:
-    """Return opaque line ranges for managed blocks.
-
-    Markdown headings inside a teaching block are user-visible content, not
-    document structure. Keeping these ranges opaque prevents a later
-    checkpoint from inserting a new block inside an earlier block merely
-    because the earlier explanation contained an H2/H3 heading.
-    """
-
-    lines = body.splitlines()
-    ranges: list[tuple[int, int]] = []
-    start: int | None = None
-    for index, line in enumerate(lines):
-        if re.fullmatch(r'<!-- devmind:block:start id="[^"\n]+" -->', line):
-            if start is not None:
-                raise DevMindError("Knowledge document has nested teaching block markers")
-            start = index
-        elif line.strip() == BLOCK_END:
-            if start is None:
-                raise DevMindError("Knowledge document has unmatched teaching block markers")
-            ranges.append((start, index))
-            start = None
-    if start is not None:
-        raise DevMindError("Knowledge document has unmatched teaching block markers")
-    return ranges
-
-
 def _insert_block_under_heading(
     body: str, heading_path: list[str], rendered_block: str
 ) -> str:
     lines = body.rstrip().splitlines()
-    opaque_lines = {
-        line_index
-        for start, end in _managed_block_line_ranges(body)
-        for line_index in range(start, end + 1)
-    }
     if not lines or not re.fullmatch(r"#\s+.+", lines[0]):
         raise DevMindError("learning-topic Knowledge body must start with one level-1 title")
     region_start = 1
@@ -1219,7 +1185,7 @@ def _insert_block_under_heading(
         matches = [
             index
             for index in range(region_start, region_end)
-            if index not in opaque_lines and pattern.fullmatch(lines[index])
+            if pattern.fullmatch(lines[index])
         ]
         if len(matches) > 1:
             raise DevMindError(f"duplicate heading under the same parent: {title}")
@@ -1234,16 +1200,9 @@ def _insert_block_under_heading(
             lines[insertion:insertion] = new_lines
             target_index = insertion + (1 if new_lines[0] == "" else 0)
             region_end += len(new_lines)
-            opaque_lines = {
-                line_index
-                for start, end in _managed_block_line_ranges("\n".join(lines))
-                for line_index in range(start, end + 1)
-            }
         child_start = target_index + 1
         child_end = len(lines)
         for index in range(child_start, len(lines)):
-            if index in opaque_lines:
-                continue
             match = re.match(r"^(#{1,6})\s+", lines[index])
             if match and len(match.group(1)) <= level:
                 child_end = index
@@ -1252,8 +1211,6 @@ def _insert_block_under_heading(
 
     direct_end = region_end
     for index in range(target_index + 1, region_end):
-        if index in opaque_lines:
-            continue
         match = re.match(r"^(#{1,6})\s+", lines[index])
         if match:
             direct_end = index
@@ -1316,14 +1273,7 @@ def _upsert_outline_content(body: str, heading_path: list[str], content: str) ->
 def _knowledge_outline(body: str) -> list[dict[str, Any]]:
     outline: list[dict[str, Any]] = []
     stack: list[str] = []
-    opaque_lines = {
-        line_index
-        for start, end in _managed_block_line_ranges(body)
-        for line_index in range(start, end + 1)
-    }
-    for line_index, line in enumerate(body.splitlines()):
-        if line_index in opaque_lines:
-            continue
+    for line in body.splitlines():
         match = re.match(r"^(#{1,4})\s+(.+?)\s*$", line)
         if not match:
             continue

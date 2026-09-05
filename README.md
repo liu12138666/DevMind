@@ -92,9 +92,8 @@ Knowledge State 使用 `unknown → exposed → understanding → applying → m
 - Obsidian 是增强体验，而不是运行依赖；
 - 注册表和索引均可从规范 Markdown 重建。
 
-每个新 Learning Session 绑定一个主 Knowledge 文件；零散理解缺口写入主文档的“相关知识补充”小节，
-系统性新知识则先查找并复用已有同级 Knowledge，找不到才新建文档。这样既不会为每个知识点创建碎片文件，
-也不会把虚拟机、裸金属等独立知识大类混入 GitLab Runner 的主题笔记。明确继续同一主题时可以复用
+每个新 Learning Session 只绑定一个 Knowledge 文件，学习过程中持续把新内容合并到
+中文语义标题结构中，而不是为每个知识点创建碎片文件。明确继续同一主题时可以复用
 已有主题文档；项目笔记默认位于 `knowledge/engineering/GitLab/` 这类主体目录，文件名
 采用 `GitLab CI-CD学习.md` 这类可读中文名称。用户看到的完整教学内容以稳定 block
 写入正文，文档顶部“快速预览”只汇总知识结论。

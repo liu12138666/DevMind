@@ -143,13 +143,12 @@ class SkillContractTests(unittest.TestCase):
         guide = self.skill("learning-guide")
         consolidate = self.skill("consolidate")
         schema = (ROOT / "schemas/knowledge-node.md").read_text(encoding="utf-8")
-        self.assertIn("主主题 Knowledge 文件", policy)
+        self.assertIn("只更新一个主题 Knowledge 文件", policy)
         self.assertIn("不要为每个知识点新建文件", policy)
         self.assertIn("--knowledge-title", learn)
-        self.assertIn("one primary Knowledge file", learn)
+        self.assertIn("exactly one Knowledge file", learn)
         self.assertIn("semantic Chinese heading path", guide)
         self.assertIn("Do not create a new Knowledge file for each concept", guide)
-        self.assertIn("related_gap", guide)
         self.assertIn("Do not create one file per concept", consolidate)
         self.assertIn("document_kind: learning_topic", schema)
         for forbidden in ("第一次交互", "用户问题", "AI 回答", "知识点 1", "Section 1"):
@@ -165,16 +164,9 @@ class SkillContractTests(unittest.TestCase):
             "block_id",
             "expected_content_hash",
             "expected_revision",
-            "visible_teaching_markdown",
         ):
             self.assertIn(token, guide)
         self.assertIn("不得重新压缩为简写笔记", policy)
-        self.assertIn("visible_teaching_markdown", policy)
-        self.assertIn("原子教学单元", policy)
-        self.assertIn("完整输出教学正文", policy)
-        self.assertIn("每个独立机制", policy)
-        self.assertIn("never leave a numbered heading", guide.casefold())
-        self.assertIn("persisted coverage only", guide.casefold())
         self.assertIn("不得要求用户自行打开某个文件", policy)
         self.assertIn("条件变化、边界分析、调试推理、修改影响、近场迁移或方案比较", policy)
         self.assertIn("不创建独立“源码索引”章节", policy)
@@ -195,8 +187,6 @@ class SkillContractTests(unittest.TestCase):
         self.assertIn("当前版本不实现异步 Agent、队列或", analysis)
         self.assertIn("持久化事件队列 + 单写者", analysis)
         self.assertIn("不推荐作为规范写入器", analysis)
-        self.assertIn("Git 仓库核心管理", analysis)
-        self.assertIn("不得出现", analysis)
 
 
 if __name__ == "__main__":

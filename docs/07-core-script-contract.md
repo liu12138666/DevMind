@@ -49,17 +49,14 @@ python3 scripts/devmind.py hook session-end
 
 如果 registry 更新失败，不得丢失 canonical Markdown；registry 可重建。
 
-`learning checkpoint` 是 Agent 的组合命令，按顺序写入目标 Knowledge 文档中的一个语义章节、
+`learning checkpoint` 是 Agent 的组合命令，按顺序写入一个语义 Knowledge 章节、
 coverage 和源码接触信息，减少遗漏多个独立命令的概率。它不宣称跨多个文件具备数据库
 事务语义；调用失败时 Agent 必须检查错误、修正完整载荷并重试。
 
-Knowledge 正文以稳定 teaching block 写入。checkpoint 必须提供完整 `teaching_markdown`，
-并必须传入从已展示正文逐字复制的 `visible_teaching_markdown`；缺失或不一致都会被拒绝，
-避免把用户未看到的隐藏详解写入 Knowledge。还要提供知识结论 `preview_summary` 和
-`expected_revision`；更新既有 block 还必须提供 `block_id` 与 `expected_content_hash`。
-Core 原子更新正文 block 和受控快速预览，拒绝陈旧 revision、内容 hash 冲突以及对用户
-手工修改的静默覆盖。正式理解/应用/迁移题的每个概念还必须关联至少一个 teaching block，
-单独写入 `explained` coverage 不能绕过可见教学门槛。
+Knowledge 正文以稳定 teaching block 写入。checkpoint 必须提供完整 `teaching_markdown`、
+知识结论 `preview_summary` 和 `expected_revision`；更新既有 block 还必须提供
+`block_id` 与 `expected_content_hash`。Core 原子更新正文 block 和受控快速预览，拒绝
+陈旧 revision、内容 hash 冲突以及对用户手工修改的静默覆盖。
 
 ## 4. Config
 

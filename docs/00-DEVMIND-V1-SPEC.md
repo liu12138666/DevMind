@@ -276,9 +276,8 @@ State 是估计，不是事实：
 
 ## 13. Knowledge Asset
 
-新 Learning Session 采用“一次会话一个主主题 Knowledge 写入目标”。一次完整学习中的
-零散理解缺口进入主文档的“相关知识补充”小节；系统性新知识大类先搜索已有 Knowledge，
-不存在时创建同级 `learning_topic` Markdown，并按实际中文知识模块、知识点和
+新 Learning Session 采用“一次会话一个主题 Knowledge 写入目标”。一次完整学习中的
+概念持续合并到同一个 `learning_topic` Markdown，并按实际中文知识模块、知识点和
 子知识点使用 H2–H4 组织。后续 Session 明确继续同一主题时可以复用该文档。
 
 文件路径是人类导航，不是 ID。每个 Knowledge 文档有稳定 `kn_*` ID；文件名使用

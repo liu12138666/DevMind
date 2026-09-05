@@ -45,7 +45,7 @@
 - stable ID；
 - Project Source 注册；
 - Session state；
-- 为每个新 Learning Session 创建或绑定主主题 Knowledge 文档，并支持显式挂接同级独立知识主题；
+- 为每个新 Learning Session 创建或绑定唯一的主题 Knowledge 文档；
 - 按语义标题路径追加或精确更新完整 teaching block，重建快速预览，并同步覆盖与源码接触记录；
 - 使用文档 revision、block hash 和不可见边界保护用户手工编辑；
 - atomic write；
@@ -110,7 +110,7 @@ Claude Code Plugin 的 `skills/`、`hooks/` 位于插件根目录；`.claude-plu
 ```text
 Project Source ── provides context ──> Learning Case
                                       │
-                                      ├──> Learning Session ──> primary + routed Knowledge documents
+                                      ├──> Learning Session ──> one Knowledge document
                                       └──> Evidence ──────────> Knowledge
 ```
 

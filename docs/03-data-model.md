@@ -72,7 +72,8 @@ strong_negative
 ## 4. Canonical 与 Runtime
 
 Canonical user assets：Knowledge / Evidence / Cases（Markdown）。新 Session 将所有已学
-概念写入主 `learning_topic` 或显式挂接的同级 `learning_topic` Knowledge 文档；`knowledge_document_id` 是主写入目标，`knowledge_document_ids` 保存 Session 已挂接文档，覆盖项使用 `heading_path` 指向对应文档中的 H2–H4 语义位置。Knowledge frontmatter 的
+概念写入一个 `learning_topic` Knowledge 文档；`knowledge_document_id` 是唯一写入目标，
+覆盖项使用 `heading_path` 指向文档中的 H2–H4 语义位置。Knowledge frontmatter 的
 `concept_progress` 同步保存每个概念的教学阶段、摘要与评估结果，使单个文件同时具备
 完整知识结构和可审计掌握信息，而正文不需要退化为聊天记录。
 
@@ -83,5 +84,5 @@ Canonical user assets：Knowledge / Evidence / Cases（Markdown）。新 Session
 Runtime/index：Sessions / Project Index / Registries（JSON/Markdown，可重建或恢复）。
 
 同一主题的后续 Session 可以显式复用既有 `learning_topic` 文档，因此约束是“每个
-Session 有一个主 Knowledge 写入目标，也可以显式挂接多个独立主题”，而不是“每个 Knowledge 只能属于一个 Session”。
+Session 只有一个 Knowledge 写入目标”，而不是“每个 Knowledge 只能属于一个 Session”。
 旧版多节点 Session 仅通过显式迁移转换，原文件必须保留。

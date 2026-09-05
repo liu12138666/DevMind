@@ -53,16 +53,13 @@ class LearningStateTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.temporary.cleanup()
 
-    def _checkpoint(self, data: dict) -> dict:
-        payload = dict(data)
-        payload.setdefault("visible_teaching_markdown", payload["teaching_markdown"])
-        return record_learning_checkpoint(self.vault, self.session_id, payload)
-
     def _coverage(self, stage: str = "explained", assessment: dict | None = None) -> None:
         revision = get_knowledge(self.vault, self.knowledge["id"])["metadata"][
             "content_revision"
         ]
-        self._checkpoint(
+        record_learning_checkpoint(
+            self.vault,
+            self.session_id,
             {
                 "concept": "服务边界",
                 "stage": stage,
@@ -105,29 +102,6 @@ class LearningStateTests(unittest.TestCase):
             self._question_payload("comprehension", "服务边界"),
         )
         self.assertFalse(blocked["allowed"])
-        record_coverage(
-            self.vault,
-            self.session_id,
-            {
-                "concept": "服务边界",
-                "stage": "explained",
-                "taught_summary": "服务边界已经被标记为讲解完成，但没有可见教学 checkpoint。",
-                "block_ids": ["tb_not_created_by_checkpoint"],
-                "visible_teaching_verified": True,
-            },
-        )
-        uncheckpointed = check_question(
-            self.vault,
-            self.session_id,
-            self._question_payload("comprehension", "服务边界"),
-        )
-        self.assertFalse(uncheckpointed["allowed"])
-        self.assertTrue(uncheckpointed["missing"][0]["teaching_checkpoint_recorded"])
-        self.assertFalse(uncheckpointed["missing"][0]["visible_teaching_verified"])
-        self.assertEqual(
-            "missing_visible_teaching_checkpoint",
-            uncheckpointed["missing"][0]["reason"],
-        )
         pretest = check_question(
             self.vault,
             self.session_id,
@@ -137,8 +111,6 @@ class LearningStateTests(unittest.TestCase):
         self.assertFalse(pretest["negative_evidence_allowed"])
 
         self._coverage()
-        session_after_checkpoint = get_session(self.vault, self.session_id)
-        self.assertTrue(session_after_checkpoint["coverage_ledger"][0]["visible_teaching_verified"])
         self.assertTrue(
             check_question(
                 self.vault,
@@ -276,80 +248,10 @@ class LearningStateTests(unittest.TestCase):
         self.assertTrue(allowed["allowed"])
         self.assertFalse(allowed["requires_user_navigation"])
 
-    def test_checkpoint_does_not_insert_inside_headings_in_an_existing_block(self) -> None:
-        first = self._checkpoint(
-            {
-                "concept": "仓库实现总览",
-                "heading_path": ["Git 仓库核心管理", "仓库实现总览"],
-                "teaching_markdown": (
-                    "先建立整体边界。\n\n"
-                    "## 这是教学内容中的标题\n\n"
-                    "这个标题不应被当成 Knowledge 文档的结构。"
-                ),
-                "visible_teaching_markdown": (
-                    "先建立整体边界。\n\n"
-                    "## 这是教学内容中的标题\n\n"
-                    "这个标题不应被当成 Knowledge 文档的结构。"
-                ),
-                "preview_summary": "仓库实现先从整体边界开始。",
-                "expected_revision": 0,
-            },
-        )
-        second = self._checkpoint(
-            {
-                "concept": "仓库调用链",
-                "heading_path": ["Git 仓库核心管理", "仓库调用链"],
-                "teaching_markdown": "模型通过 Repository 抽象进入 Git 操作调用链。",
-                "visible_teaching_markdown": "模型通过 Repository 抽象进入 Git 操作调用链。",
-                "preview_summary": "Repository 抽象连接模型和 Git 操作调用链。",
-                "expected_revision": first["knowledge_section"]["content_revision"],
-            },
-        )
-        document = get_knowledge(self.vault, self.knowledge["id"])
-        body = document["body"]
-        self.assertEqual(2, body.count("<!-- devmind:block:start"))
-        self.assertEqual(2, body.count("<!-- devmind:block:end -->"))
-        first_start = body.index(first["knowledge_section"]["block"]["id"])
-        second_start = body.index(second["knowledge_section"]["block"]["id"])
-        self.assertLess(first_start, second_start)
-        outline_titles = [item["title"] for item in second["knowledge_section"]["outline"]]
-        self.assertNotIn("这是教学内容中的标题", outline_titles)
-        self.assertNotIn(
-            "<!-- devmind:block:start id=\"" + second["knowledge_section"]["block"]["id"] + "\" -->",
-            body[body.index("<!-- devmind:block:start id=\"" + first["knowledge_section"]["block"]["id"] + "\" -->") : body.index("<!-- devmind:block:end -->", body.index("<!-- devmind:block:start id=\"" + first["knowledge_section"]["block"]["id"] + "\" -->"))],
-        )
-
-    def test_checkpoint_requires_visible_teaching_echo(self) -> None:
-        with self.assertRaisesRegex(DevMindError, "visible_teaching_markdown"):
-            record_learning_checkpoint(
-                self.vault,
-                self.session_id,
-                {
-                    "concept": "可见内容契约",
-                    "heading_path": ["Git 仓库核心管理", "可见内容契约"],
-                    "teaching_markdown": "这段内容没有对应的可见教学回声。",
-                    "preview_summary": "教学 checkpoint 必须携带可见内容回声。",
-                    "expected_revision": 0,
-                },
-            )
-
-    def test_checkpoint_rejects_hidden_content_when_visible_echo_differs(self) -> None:
-        with self.assertRaisesRegex(DevMindError, "exactly match visible_teaching_markdown"):
-            record_learning_checkpoint(
-                self.vault,
-                self.session_id,
-                {
-                    "concept": "可见内容契约",
-                    "heading_path": ["Git 仓库核心管理", "可见内容契约"],
-                    "teaching_markdown": "这是没有展示给用户的扩展详解。",
-                    "visible_teaching_markdown": "用户实际看到的简短解释。",
-                    "preview_summary": "持久化内容必须与用户看到的内容一致。",
-                    "expected_revision": 0,
-                },
-            )
-
     def test_block_updates_detect_stale_revision_and_manual_edits(self) -> None:
-        first = self._checkpoint(
+        first = record_learning_checkpoint(
+            self.vault,
+            self.session_id,
             {
                 "concept": "服务调用",
                 "heading_path": ["后端请求处理", "服务调用"],
@@ -363,7 +265,9 @@ class LearningStateTests(unittest.TestCase):
         )
         block = first["knowledge_section"]["block"]
         with self.assertRaisesRegex(DevMindError, "stale Knowledge revision"):
-            self._checkpoint(
+            record_learning_checkpoint(
+                self.vault,
+                self.session_id,
                 {
                     "concept": "失败传播",
                     "heading_path": ["后端请求处理", "失败传播"],
@@ -382,7 +286,9 @@ class LearningStateTests(unittest.TestCase):
             encoding="utf-8",
         )
         with self.assertRaisesRegex(DevMindError, "edited outside DevMind"):
-            self._checkpoint(
+            record_learning_checkpoint(
+                self.vault,
+                self.session_id,
                 {
                     "concept": "服务调用",
                     "heading_path": ["后端请求处理", "服务调用"],
@@ -407,7 +313,9 @@ class LearningStateTests(unittest.TestCase):
         )
         write_markdown(path, metadata, body)
         with self.assertRaisesRegex(DevMindError, "managed quick preview"):
-            self._checkpoint(
+            record_learning_checkpoint(
+                self.vault,
+                self.session_id,
                 {
                     "concept": "失败传播",
                     "heading_path": ["后端请求处理", "失败传播"],
@@ -460,7 +368,9 @@ class LearningStateTests(unittest.TestCase):
             with self.subTest(generic=generic), self.assertRaisesRegex(
                 DevMindError, "actual learning subject"
             ):
-                self._checkpoint(
+                record_learning_checkpoint(
+                    self.vault,
+                    self.session_id,
                     {
                         "heading_path": [generic],
                         "teaching_markdown": "这里包含完整的中文教学内容，但标题没有知识语义。",
@@ -470,7 +380,9 @@ class LearningStateTests(unittest.TestCase):
                         )["metadata"]["content_revision"],
                     },
                 )
-        worktree = self._checkpoint(
+        worktree = record_learning_checkpoint(
+            self.vault,
+            self.session_id,
             {
                 "heading_path": ["Git 基础概念", "工作区"],
                 "teaching_markdown": (
@@ -481,7 +393,9 @@ class LearningStateTests(unittest.TestCase):
                 "expected_revision": 0,
             },
         )
-        self._checkpoint(
+        record_learning_checkpoint(
+            self.vault,
+            self.session_id,
             {
                 "heading_path": ["Git 基础概念", "暂存区"],
                 "teaching_markdown": (
@@ -492,7 +406,9 @@ class LearningStateTests(unittest.TestCase):
                 "expected_revision": 1,
             },
         )
-        self._checkpoint(
+        record_learning_checkpoint(
+            self.vault,
+            self.session_id,
             {
                 "heading_path": ["Git 基础概念", "工作区"],
                 "teaching_markdown": (
@@ -539,74 +455,6 @@ class LearningStateTests(unittest.TestCase):
         self.assertEqual(self.knowledge["id"], continued["knowledge_document"]["id"])
         document = get_knowledge(self.vault, self.knowledge["id"])
         self.assertEqual(2, len(document["metadata"]["learning_session_ids"]))
-
-    def test_related_learning_gap_is_nested_under_dedicated_section(self) -> None:
-        revision = get_knowledge(self.vault, self.knowledge["id"])["metadata"]["content_revision"]
-        result = self._checkpoint(
-            {
-                "concept": "Runner 心跳",
-                "knowledge_target": {"kind": "related_gap"},
-                "heading_path": ["Runner 心跳"],
-                "teaching_markdown": "Runner 每 3 秒发起一次请求；该请求既刷新 Runner 状态，也负责拉取可执行 Job。",
-                "preview_summary": "Runner 心跳同时承担状态更新和 Job 请求触发。",
-                "expected_revision": revision,
-            }
-        )
-        self.assertEqual("related_gap", result["coverage"]["knowledge_target_kind"])
-        self.assertEqual(["相关知识补充", "Runner 心跳"], result["coverage"]["heading_path"])
-        document = get_knowledge(self.vault, self.knowledge["id"])
-        self.assertIn("## 相关知识补充", document["body"])
-        self.assertIn("### Runner 心跳", document["body"])
-        self.assertIn("Runner 心跳同时承担状态更新", document["body"])
-
-    def test_independent_topic_is_peer_document_and_reused_by_name(self) -> None:
-        target = {
-            "kind": "independent_topic",
-            "name": "虚拟机与裸金属",
-            "category": "engineering",
-            "aliases": ["虚拟化与裸金属"],
-        }
-        first = self._checkpoint(
-            {
-                "concept": "虚拟机与裸金属",
-                "knowledge_target": target,
-                "heading_path": ["虚拟机与裸金属", "运行形态"],
-                "teaching_markdown": "虚拟机通过虚拟化层共享物理资源，裸金属直接运行在物理主机上。",
-                "preview_summary": "虚拟机经过虚拟化层，裸金属直接使用物理主机。",
-                "expected_revision": 0,
-            }
-        )
-        independent_id = first["coverage"]["knowledge_id"]
-        self.assertNotEqual(self.knowledge["id"], independent_id)
-        self.assertEqual("independent_topic", first["coverage"]["knowledge_target_kind"])
-        session = get_session(self.vault, self.session_id)
-        self.assertEqual(
-            {self.knowledge["id"], independent_id}, set(session["knowledge_document_ids"])
-        )
-        primary = get_knowledge(self.vault, self.knowledge["id"])
-        independent = get_knowledge(self.vault, independent_id)
-        self.assertNotIn("虚拟机通过虚拟化层", primary["body"])
-        self.assertIn("虚拟机通过虚拟化层", independent["body"])
-
-        second = self._checkpoint(
-            {
-                "concept": "虚拟机隔离",
-                "knowledge_target": {
-                    "kind": "independent_topic",
-                    "name": "虚拟机与裸金属",
-                    "aliases": ["虚拟化与裸金属"],
-                },
-                "heading_path": ["隔离边界", "虚拟机隔离"],
-                "teaching_markdown": "虚拟机隔离依赖虚拟化层对计算、内存和设备访问的边界控制；裸金属则不经过这层隔离。",
-                "preview_summary": "虚拟机隔离依赖虚拟化层控制资源访问边界。",
-                "expected_revision": 1,
-            }
-        )
-        self.assertEqual(independent_id, second["coverage"]["knowledge_id"])
-        self.assertEqual(2, len(get_session(self.vault, self.session_id)["knowledge_document_ids"]))
-        independent = get_knowledge(self.vault, independent_id)
-        self.assertTrue(independent["body"].startswith("# 虚拟机与裸金属\n"))
-        self.assertIn("### 虚拟机隔离", independent["body"])
 
     def test_explicit_project_subject_routes_new_topic_to_human_readable_directory(self) -> None:
         pause_session(self.vault, self.session_id)

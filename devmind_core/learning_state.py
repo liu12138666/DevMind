@@ -42,10 +42,6 @@ QUESTION_TRANSFORMATIONS = (
     "near_transfer",
     "comparison",
 )
-KNOWLEDGE_TARGET_KINDS = ("session_topic", "related_gap", "independent_topic")
-RELATED_KNOWLEDGE_HEADING = "相关知识补充"
-
-
 SOURCE_EXPOSURE_LEVELS = (
     "agent_inspected",
     "explained_only",
@@ -56,13 +52,7 @@ SOURCE_EXPOSURE_LEVELS = (
 )
 
 
-def record_coverage(
-    vault: str | Path,
-    session_id: str,
-    data: dict[str, Any],
-    *,
-    _visible_teaching_verified: bool = False,
-) -> dict[str, Any]:
+def record_coverage(vault: str | Path, session_id: str, data: dict[str, Any]) -> dict[str, Any]:
     root = absolute_path(vault)
     session = get_session(root, session_id)
     concept = _required_string(data, "concept")
@@ -70,6 +60,11 @@ def record_coverage(
     if stage not in CONCEPT_STAGES:
         raise DevMindError(f"invalid concept stage: {stage!r}")
     knowledge_id = data.get("knowledge_id") or session.get("knowledge_document_id")
+    if session.get("knowledge_document_id") and knowledge_id != session["knowledge_document_id"]:
+        raise DevMindError(
+            f"this Learning Session must record all concepts in Knowledge "
+            f"{session['knowledge_document_id']}"
+        )
     if knowledge_id is not None:
         if not isinstance(knowledge_id, str) or not knowledge_id.startswith("kn_"):
             raise DevMindError("knowledge_id must start with 'kn_'")
@@ -78,15 +73,6 @@ def record_coverage(
             raise DevMindError(
                 f"Knowledge {knowledge_id} is not linked to Case {session['learning_case_id']}"
             )
-        if session.get("knowledge_document_id") and knowledge_id != session["knowledge_document_id"]:
-            if knowledge["metadata"].get("document_kind") != "learning_topic":
-                raise DevMindError(
-                    "additional Session Knowledge targets must be learning_topic documents"
-                )
-            if session_id not in (knowledge["metadata"].get("learning_session_ids") or []):
-                raise DevMindError(
-                    f"Learning Session {session_id} is not attached to Knowledge {knowledge_id}"
-                )
     taught_summary = data.get("taught_summary")
     if CONCEPT_STAGES.index(stage) >= CONCEPT_STAGES.index("explained"):
         taught_summary = _required_string(data, "taught_summary")
@@ -116,16 +102,10 @@ def record_coverage(
             evidence = get_evidence(root, evidence_id)["metadata"]
             if evidence.get("learning_case_id") != session["learning_case_id"]:
                 raise DevMindError(f"Evidence {evidence_id} does not belong to this Learning Case")
-    knowledge_target_kind = data.get(
-        "knowledge_target_kind", (previous or {}).get("knowledge_target_kind", "session_topic")
-    )
-    if knowledge_target_kind not in KNOWLEDGE_TARGET_KINDS:
-        raise DevMindError(f"invalid knowledge target kind: {knowledge_target_kind!r}")
     item = {
         **(previous or {}),
         "concept": concept,
         "knowledge_id": knowledge_id or (previous or {}).get("knowledge_id"),
-        "knowledge_target_kind": knowledge_target_kind,
         "stage": stage,
         "taught_summary": taught_summary or (previous or {}).get("taught_summary"),
         "preview_summary": data.get(
@@ -149,31 +129,17 @@ def record_coverage(
     item["block_ids"] = list(
         dict.fromkeys([*((previous or {}).get("block_ids") or []), *incoming_block_ids])
     )
-    item["visible_teaching_verified"] = bool(
-        (previous or {}).get("visible_teaching_verified") or _visible_teaching_verified
-    )
     if index is None:
         ledger.append(item)
     else:
         ledger[index] = item
-    session_updates: dict[str, Any] = {"coverage_ledger": ledger}
-    progress_knowledge_id = None
-    if item.get("knowledge_id"):
-        knowledge = get_knowledge(root, item["knowledge_id"])
-        if (
-            knowledge["metadata"].get("document_kind") == "learning_topic"
-            and session_id in (knowledge["metadata"].get("learning_session_ids") or [])
-        ):
-            progress_knowledge_id = item["knowledge_id"]
-            attached_ids = list(session.get("knowledge_document_ids") or [])
-            if item["knowledge_id"] not in attached_ids:
-                attached_ids.append(item["knowledge_id"])
-                session_updates["knowledge_document_ids"] = attached_ids
-    updated = update_session(root, session_id, session_updates)
-    if progress_knowledge_id:
+    updated = update_session(root, session_id, {"coverage_ledger": ledger})
+    if session.get("knowledge_document_id") and item.get("knowledge_id") == session.get(
+        "knowledge_document_id"
+    ):
         update_knowledge_concept_progress(
             root,
-            progress_knowledge_id,
+            item["knowledge_id"],
             learning_session_id=session_id,
             coverage=item,
         )
@@ -187,27 +153,18 @@ def record_learning_checkpoint(
 
     root = absolute_path(vault)
     session = get_session(root, session_id)
-    knowledge_target_kind = _checkpoint_target_kind(data.get("knowledge_target"))
-    heading_path = _checkpoint_heading_path(
-        data.get("heading_path"), knowledge_target_kind
-    )
+    knowledge_id = session.get("knowledge_document_id")
+    if not knowledge_id:
+        raise DevMindError(
+            "legacy Learning Session has no Knowledge document; attach one before recording checkpoints"
+        )
+    heading_path = data.get("heading_path")
     stage = data.get("stage", "explained")
-    if stage not in CONCEPT_STAGES:
-        raise DevMindError(f"invalid concept stage: {stage!r}")
     concept = data.get("concept")
     if concept is None and isinstance(heading_path, list) and heading_path:
         concept = heading_path[-1]
     concept = _required_string({"concept": concept}, "concept")
     teaching_markdown = _required_string(data, "teaching_markdown")
-    # The Core cannot inspect the Claude UI directly. Requiring an explicit,
-    # byte-for-byte echo still makes the delivery boundary auditable and avoids
-    # silently treating an intended draft as content that the user already saw.
-    visible_teaching_markdown = _required_string(data, "visible_teaching_markdown")
-    if visible_teaching_markdown != teaching_markdown:
-        raise DevMindError(
-            "teaching_markdown must exactly match visible_teaching_markdown; "
-            "do not persist or assess hidden teaching content"
-        )
     preview_summary = _required_string(data, "preview_summary")
     taught_summary = str(data.get("taught_summary") or preview_summary).strip()
     if stage in {"explained", "practiced", "verified"} and not taught_summary:
@@ -236,11 +193,6 @@ def record_learning_checkpoint(
     source_commit = get_case(root, session["learning_case_id"])["metadata"].get(
         "source_commit"
     )
-    # Resolve/create a secondary topic only after all payload validation above
-    # succeeds, so malformed checkpoints do not leave orphan Knowledge files.
-    knowledge_id, knowledge_target_kind = _resolve_checkpoint_knowledge(
-        root, session_id, session, data.get("knowledge_target")
-    )
     section = upsert_knowledge_section(
         root,
         knowledge_id,
@@ -261,7 +213,6 @@ def record_learning_checkpoint(
         {
             "concept": concept,
             "knowledge_id": knowledge_id,
-            "knowledge_target_kind": knowledge_target_kind,
             "stage": stage,
             "heading_path": heading_path,
             "taught_summary": taught_summary,
@@ -271,15 +222,12 @@ def record_learning_checkpoint(
             "source_refs": validated_source_refs,
             **({"assessment": data["assessment"]} if "assessment" in data else {}),
         },
-        _visible_teaching_verified=True,
     )
     exposures = []
     for exposure in source_exposure:
         exposures.append(record_source_exposure(root, session_id, exposure)["source_exposure"])
     checkpoint = {
         "kind": "teaching",
-        "knowledge_id": knowledge_id,
-        "knowledge_target_kind": knowledge_target_kind,
         "concept": concept,
         "heading_path": heading_path,
         "stage": stage,
@@ -287,16 +235,7 @@ def record_learning_checkpoint(
         "content_revision": section["content_revision"],
         "recorded_at": utc_now(),
     }
-    knowledge_document_ids = list(session.get("knowledge_document_ids") or [])
-    if session.get("knowledge_document_id") and session["knowledge_document_id"] not in knowledge_document_ids:
-        knowledge_document_ids.insert(0, session["knowledge_document_id"])
-    if knowledge_id not in knowledge_document_ids:
-        knowledge_document_ids.append(knowledge_id)
-    updated = update_session(
-        root,
-        session_id,
-        {"knowledge_document_ids": knowledge_document_ids, "last_checkpoint": checkpoint},
-    )
+    updated = update_session(root, session_id, {"last_checkpoint": checkpoint})
     return {
         "knowledge_section": section,
         "coverage": coverage["coverage"],
@@ -304,89 +243,6 @@ def record_learning_checkpoint(
         "session": updated,
     }
 
-
-
-def _checkpoint_target_kind(target: Any) -> str:
-    if target is None:
-        return "session_topic"
-    if not isinstance(target, dict):
-        raise DevMindError("knowledge_target must be an object")
-    kind = target.get("kind", "session_topic")
-    if kind not in KNOWLEDGE_TARGET_KINDS:
-        raise DevMindError(f"invalid knowledge target kind: {kind!r}")
-    return kind
-
-
-def _resolve_checkpoint_knowledge(
-    root: Path,
-    session_id: str,
-    session: dict[str, Any],
-    target: Any,
-) -> tuple[str, str]:
-    """Resolve the document for a checkpoint without conflating topic depth.
-
-    The primary Session topic remains the default target. Small prerequisite or
-    clarification gaps stay in that document under a dedicated H2. A systematic
-    topic is attached as a peer learning-topic document, reusing an exact
-    name/alias match before a new document is created.
-    """
-
-    kind = _checkpoint_target_kind(target)
-    target = target or {"kind": kind}
-    primary_id = session.get("knowledge_document_id")
-    if kind in {"session_topic", "related_gap"}:
-        if not primary_id:
-            raise DevMindError(
-                "legacy Learning Session has no primary Knowledge document; "
-                "attach one before recording checkpoints"
-            )
-        return primary_id, kind
-
-    target_id = target.get("knowledge_id")
-    existing = get_knowledge(root, target_id) if target_id else None
-    if existing and existing["metadata"].get("document_kind") != "learning_topic":
-        raise DevMindError("independent_topic must target a learning_topic Knowledge document")
-    if existing:
-        name = str(existing["metadata"].get("name") or "").strip()
-        category = str(existing["metadata"].get("category") or "engineering")
-    else:
-        name = _required_string(target, "name")
-        primary = get_knowledge(root, primary_id) if primary_id else None
-        category = str(
-            target.get("category")
-            or ((primary or {}).get("metadata") or {}).get("category")
-            or "engineering"
-        )
-    aliases = target.get("aliases", [])
-    if not isinstance(aliases, list) or any(
-        not isinstance(alias, str) or not alias.strip() for alias in aliases
-    ):
-        raise DevMindError("knowledge_target.aliases must be a list of non-empty strings")
-    document = create_or_attach_session_knowledge(
-        root,
-        learning_session_id=session_id,
-        learning_case_id=session["learning_case_id"],
-        name=name,
-        category=category,
-        aliases=aliases,
-        knowledge_id=target_id,
-    )
-    return document["id"], kind
-
-
-def _checkpoint_heading_path(value: Any, target_kind: str) -> list[str]:
-    if not isinstance(value, list) or not value or any(
-        not isinstance(item, str) or not item.strip() for item in value
-    ):
-        raise DevMindError("heading_path must be a non-empty list of semantic headings")
-    path = [item.strip() for item in value]
-    if target_kind == "related_gap" and path[0] != RELATED_KNOWLEDGE_HEADING:
-        path.insert(0, RELATED_KNOWLEDGE_HEADING)
-    if target_kind == "related_gap" and len(path) < 2:
-        raise DevMindError(
-            f"related_gap must place a knowledge point below {RELATED_KNOWLEDGE_HEADING!r}"
-        )
-    return path
 
 def migrate_legacy_session_knowledge(
     vault: str | Path, session_id: str, data: dict[str, Any]
@@ -497,7 +353,6 @@ def migrate_legacy_session_knowledge(
         session_id,
         {
             "knowledge_document_id": document["id"],
-            "knowledge_document_ids": [document["id"]],
             "coverage_ledger": updated_coverage,
             "last_checkpoint": checkpoint,
         },
@@ -664,31 +519,18 @@ def _question_prerequisites(
     session: dict[str, Any], kind: str, concepts: list[str]
 ) -> dict[str, Any]:
     required_stage = "practiced" if kind == "transfer" else "explained"
-    missing: list[dict[str, Any]] = []
+    missing: list[dict[str, str]] = []
     for concept in concepts:
         index = _find_concept(session["coverage_ledger"], concept, None)
         item = session["coverage_ledger"][index] if index is not None else None
-        actual_stage = item.get("stage", "not_introduced") if item else "not_introduced"
-        stage_satisfied = item is not None and CONCEPT_STAGES.index(actual_stage) >= CONCEPT_STAGES.index(
+        if item is None or CONCEPT_STAGES.index(item.get("stage", "introduced")) < CONCEPT_STAGES.index(
             required_stage
-        )
-        teaching_block_ids = list(item.get("block_ids") or []) if item else []
-        visible_teaching_verified = bool(
-            item and item.get("visible_teaching_verified") is True
-        )
-        if not stage_satisfied or not teaching_block_ids or not visible_teaching_verified:
+        ):
             missing.append(
                 {
                     "concept": concept,
                     "required_stage": required_stage,
-                    "actual_stage": actual_stage,
-                    "teaching_checkpoint_recorded": bool(teaching_block_ids),
-                    "visible_teaching_verified": visible_teaching_verified,
-                    "reason": (
-                        "stage_not_satisfied"
-                        if not stage_satisfied
-                        else "missing_visible_teaching_checkpoint"
-                    ),
+                    "actual_stage": item.get("stage", "not_introduced") if item else "not_introduced",
                 }
             )
     return {
@@ -821,11 +663,7 @@ def record_assessment(vault: str | Path, session_id: str, data: dict[str, Any]) 
     item["updated_at"] = utc_now()
     ledger[index] = item
     updated = update_session(root, session_id, {"coverage_ledger": ledger})
-    knowledge = get_knowledge(root, knowledge_id)
-    if (
-        knowledge["metadata"].get("document_kind") == "learning_topic"
-        and session_id in (knowledge["metadata"].get("learning_session_ids") or [])
-    ):
+    if session.get("knowledge_document_id") == knowledge_id:
         update_knowledge_concept_progress(
             root,
             knowledge_id,
@@ -859,16 +697,13 @@ def audit_session_integrity(vault: str | Path, session_id: str) -> dict[str, Any
     if case and case["metadata"].get("project_source_id") != session["project_source_id"]:
         errors.append("Learning Session Project Source does not match its Learning Case")
     knowledge_document_id = session.get("knowledge_document_id")
-    knowledge_document_ids = list(session.get("knowledge_document_ids") or [])
-    if knowledge_document_id and knowledge_document_id not in knowledge_document_ids:
-        knowledge_document_ids.insert(0, knowledge_document_id)
-    for attached_id in knowledge_document_ids:
+    if knowledge_document_id:
         try:
-            document = get_knowledge(root, attached_id)
+            document = get_knowledge(root, knowledge_document_id)
             if document["metadata"].get("document_kind") != "learning_topic":
-                errors.append(f"Session Knowledge document {attached_id} is not a learning_topic document")
+                errors.append("Session Knowledge document is not a learning_topic document")
             if session_id not in (document["metadata"].get("learning_session_ids") or []):
-                errors.append(f"Session Knowledge document {attached_id} does not link back to the Learning Session")
+                errors.append("Session Knowledge document does not link back to the Learning Session")
         except DevMindError as exc:
             errors.append(str(exc))
     for item in session["coverage_ledger"]:
@@ -925,11 +760,6 @@ def resume_context(vault: str | Path, session_id: str) -> dict[str, Any]:
     knowledge_document = None
     if session.get("knowledge_document_id"):
         knowledge_document = get_knowledge_outline(root, session["knowledge_document_id"])
-    knowledge_documents = [
-        get_knowledge_outline(root, knowledge_id)
-        for knowledge_id in (session.get("knowledge_document_ids") or [])
-        if knowledge_id != session.get("knowledge_document_id")
-    ]
     return {
         "resume_allowed": True,
         "integrity": integrity,
@@ -948,7 +778,6 @@ def resume_context(vault: str | Path, session_id: str) -> dict[str, Any]:
         "source_exposure": session["source_exposure"],
         "knowledge_states": knowledge_states,
         "knowledge_document": knowledge_document,
-        "knowledge_documents": knowledge_documents,
         "evidence_ids": sorted(set(evidence_ids)),
         "misconceptions": session["misconceptions"],
         "pending_items": session["pending_items"],
@@ -958,9 +787,7 @@ def resume_context(vault: str | Path, session_id: str) -> dict[str, Any]:
 
 def _find_concept(items: list[dict[str, Any]], concept: str, knowledge_id: str | None) -> int | None:
     for index, item in enumerate(items):
-        if str(item.get("concept") or "").casefold() != concept.casefold():
-            continue
-        if knowledge_id is None or item.get("knowledge_id") == knowledge_id:
+        if str(item.get("concept") or "").casefold() == concept.casefold():
             return index
     return None
 
