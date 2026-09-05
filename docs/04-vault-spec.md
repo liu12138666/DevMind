@@ -60,7 +60,7 @@ Knowledge、Evidence、Learning Case 和知识结构索引的人类可读标题�
 
 ## 6. Knowledge 文档组织
 
-- 一个新 Learning Session 只绑定一个主题 Knowledge 文件；同一主题的后续 Session 可显式复用。
+- 一个新 Learning Session 绑定一个主主题 Knowledge 文件；零散补充进入主文档的“相关知识补充”小节；系统性新主题先查找并复用，找不到才新建同级 `learning_topic`；同一主题的后续 Session 可显式复用。
 - 项目学习默认进入 `knowledge/engineering/<项目主体>/`，例如 `knowledge/engineering/GitLab/`；不得使用含义不明确的 `project-learning` 目录。
 - 文件名由实际中文主题生成，例如 `Git版本控制学习.md`，不得把 ID 或时间戳作为主要文件名。
 - 一级标题是核心主题，二至四级标题是实际中文知识模块、知识点和子知识点。
@@ -69,3 +69,4 @@ Knowledge、Evidence、Learning Case 和知识结构索引的人类可读标题�
 - 文档顶部的“快速预览”由各 teaching block 的知识结论生成；正文 block 保存用户实际看到的完整学习内容，允许优化排版但不得压缩为摘要。
 - 源码路径、符号和 commit 在相关知识段落中就近标注，不生成独立“源码索引”。
 - `<!-- devmind:preview:* -->` 与 `<!-- devmind:block:* -->` 是阅读模式不可见的受控边界。Core 只精确更新受控区域并保留标记外的用户内容；检测到受控内容被手工修改时必须停止覆盖并先合并。
+- teaching block 内的 Markdown 标题属于该教学内容，不参与 Knowledge 文档目录解析，也不能成为后续 block 的插入锚点；`teaching_markdown` 与用户实际看到的内容必须一致，不能借 Knowledge 补写隐藏详解。

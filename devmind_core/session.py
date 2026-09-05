@@ -26,6 +26,7 @@ SESSION_TRANSITIONS = {
 
 SESSION_RUNTIME_DEFAULTS = {
     "knowledge_document_id": None,
+    "knowledge_document_ids": [],
     "coverage_ledger": [],
     "source_exposure": [],
     "misconceptions": [],
@@ -52,6 +53,8 @@ def create_session(vault: str | Path, data: dict[str, Any]) -> dict[str, Any]:
         "current_step": data.get("current_step"),
         "claude_sessions": data.get("claude_sessions", []),
         "knowledge_document_id": data.get("knowledge_document_id"),
+        "knowledge_document_ids": data.get("knowledge_document_ids")
+        or ([data["knowledge_document_id"]] if data.get("knowledge_document_id") else []),
         "coverage_ledger": data.get("coverage_ledger", []),
         "source_exposure": data.get("source_exposure", []),
         "misconceptions": data.get("misconceptions", []),
@@ -298,6 +301,16 @@ def _validate_session(data: dict[str, Any]) -> None:
         not isinstance(knowledge_document_id, str) or not knowledge_document_id.startswith("kn_")
     ):
         raise DevMindError("knowledge_document_id must start with 'kn_'")
+    knowledge_document_ids = data.get("knowledge_document_ids")
+    if not isinstance(knowledge_document_ids, list) or any(
+        not isinstance(item, str) or not item.startswith("kn_")
+        for item in knowledge_document_ids
+    ):
+        raise DevMindError("knowledge_document_ids must be a list of Knowledge ids")
+    if len(knowledge_document_ids) != len(set(knowledge_document_ids)):
+        raise DevMindError("knowledge_document_ids must not contain duplicates")
+    if knowledge_document_id and knowledge_document_id not in knowledge_document_ids:
+        raise DevMindError("knowledge_document_ids must include knowledge_document_id")
     for field in ("coverage_ledger", "source_exposure", "misconceptions", "pending_items"):
         if not isinstance(data.get(field), list):
             raise DevMindError(f"{field} must be a list")
@@ -306,4 +319,7 @@ def _validate_session(data: dict[str, Any]) -> None:
 def _with_runtime_defaults(data: dict[str, Any]) -> dict[str, Any]:
     """Read v1 sessions written before incremental learning state was added."""
 
-    return {**SESSION_RUNTIME_DEFAULTS, **data}
+    normalized = {**SESSION_RUNTIME_DEFAULTS, **data}
+    if normalized.get("knowledge_document_id") and not normalized.get("knowledge_document_ids"):
+        normalized["knowledge_document_ids"] = [normalized["knowledge_document_id"]]
+    return normalized

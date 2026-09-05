@@ -109,6 +109,7 @@ def start_learning_case(
             "learning_case_id": case["id"],
             "project_source_id": project_source_id,
             "knowledge_document_id": knowledge_document["id"],
+            "knowledge_document_ids": [knowledge_document["id"]],
             "status": "active",
             "current_stage": "initial_probe",
             "current_step": feature.get("flow_summary"),
@@ -170,10 +171,13 @@ def complete_learning_case(
         knowledge = get_knowledge(vault, knowledge_id)
         if session["learning_case_id"] not in knowledge["metadata"].get("learned_from", []):
             raise DevMindError(f"Knowledge {knowledge_id} is not linked to this Learning Case")
-        if session_knowledge_id and knowledge_id != session_knowledge_id:
+        session_knowledge_ids = set(session.get("knowledge_document_ids") or [])
+        if session_knowledge_id:
+            session_knowledge_ids.add(session_knowledge_id)
+        if session_knowledge_ids and knowledge_id not in session_knowledge_ids:
             raise DevMindError(
-                f"Coverage concept {concept!r} must use the Session Knowledge document "
-                f"{session_knowledge_id}"
+                f"Coverage concept {concept!r} uses Knowledge {knowledge_id}, which is not "
+                "attached to this Learning Session"
             )
         if knowledge["metadata"].get("document_kind") == "learning_topic":
             outline = get_knowledge_outline(vault, knowledge_id)["outline"]
