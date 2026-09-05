@@ -46,6 +46,18 @@ class SkillContractTests(unittest.TestCase):
         self.assertIn("legacy standalone concept nodes", self.skill("consolidate"))
         self.assertIn("mental_model_verified", self.skill("consolidate"))
 
+    def test_setup_requires_explicit_vault_path_and_forbids_discovery(self) -> None:
+        setup = self.skill("setup")
+        learn = self.skill("learn")
+        for text in (setup, learn):
+            normalized = text.casefold()
+            self.assertIn("provide the vault path explicitly", normalized)
+            self.assertIn("search the filesystem", normalized)
+        normalized_setup = setup.casefold()
+        self.assertIn("do not run any vault initialization or adoption command before the user supplies the path", normalized_setup)
+        self.assertIn("no alternative path may be searched automatically", normalized_setup)
+        self.assertIn("config get", normalized_setup)
+
     def test_system_plan_depth_prerequisite_and_recall_contracts(self) -> None:
         plan = self.skill("learning-plan").casefold()
         guide = self.skill("learning-guide").casefold()

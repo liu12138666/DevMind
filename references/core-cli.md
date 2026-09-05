@@ -25,7 +25,10 @@ devmind structure sync
 
 Use `vault init` only for a new or empty directory. Use `vault adopt` for an
 existing Markdown/Obsidian directory; unrelated notes are preserved and are not
-silently treated as DevMind canonical assets.
+silently treated as DevMind canonical assets. During first-use setup, the Agent
+must ask the user for the exact Vault path before choosing either command. Never
+search the filesystem, infer a path from the current project, or select a
+candidate Vault automatically.
 
 ## Project and feature inventory
 

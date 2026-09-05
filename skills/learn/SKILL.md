@@ -13,7 +13,7 @@ This is the primary orchestrator.
 
 Read `${CLAUDE_PLUGIN_ROOT}/references/core-cli.md` before running the workflow.
 
-1. Ensure a configured vault exists and is reachable; otherwise route to `setup`.
+1. Ensure a configured vault exists and is reachable; otherwise route to `setup`. When setup is required, do not search the filesystem or infer a Vault path: wait for the user to provide the Vault path explicitly, then resume only after setup succeeds.
 2. Route to `project-resolve` to identify the current source. First use automatically registers the source; never require an attach step. At new Claude Session initialization, keep this check lightweight: determine only Vault availability, Project Source identity, paused/active Case references, referential integrity, and commit drift. Do not perform a full project scan, replay a transcript, or ask background questions already stored in a Session.
 3. If a paused or active Session exists, offer `/devmind:resume` and let that flow call `learning resume-context`; do not silently start a duplicate Case.
 4. Ask one single-choice question using lettered options: `a. 系统学习整个项目` and `b. 学习项目的一部分`; end with “请直接回复选项。” and provide no sample answer. This preference choice is not ability Evidence.

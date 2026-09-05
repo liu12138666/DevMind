@@ -56,9 +56,11 @@ v1 不实现：
 /devmind:setup
 ```
 
-只询问 Vault：
-1. 使用已有 Obsidian Vault；或
-2. 创建新的 DevMind Markdown Vault。
+如果 `~/.devmind/config.json` 尚未配置有效 Vault，必须先要求用户明确输入 Vault 路径（优先绝对路径）。不得扫描文件系统、根据当前项目推断路径、自动查找 Obsidian 目录或替用户选择候选路径；没有用户提供的明确路径时不得初始化或采用任何目录。
+
+拿到路径后，再询问该路径是：
+1. 采用已有 Obsidian/Markdown Vault；或
+2. 初始化为新的 DevMind Markdown Vault。
 
 写入全局配置 `~/.devmind/config.json`。不得要求用户声明“我精通 Node / React”等主观能力。
 
